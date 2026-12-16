@@ -4,6 +4,9 @@
 const $ = (sel) => document.querySelector(sel);
 
 const els = {
+  panel: $(".panel"),
+  panelToggle: $("#panel-toggle"),
+  panelSummary: $("#panel-summary"),
   banner: $("#status-banner"),
   dropzone: $("#dropzone"),
   fileInput: $("#file-input"),
@@ -27,6 +30,10 @@ const state = {
   uploading: 0,
   asking: false,
 };
+
+// Same breakpoints as styles.css.
+const mobileQuery = window.matchMedia("(max-width: 820px)");
+const narrowQuery = window.matchMedia("(max-width: 400px)");
 
 // ---------- Helpers ----------
 
@@ -77,6 +84,31 @@ async function loadSession() {
   return null;
 }
 
+// ---------- Documents panel (folds into a bar on mobile) ----------
+
+function setPanelOpen(open) {
+  els.panel.classList.toggle("is-open", open);
+  els.panelToggle.setAttribute("aria-expanded", String(open));
+}
+
+function renderPanelSummary() {
+  const { documents } = state;
+  const summary = els.panelSummary;
+  summary.textContent = "";
+  if (state.uploading) {
+    summary.textContent = "Indexing PDF…";
+  } else if (!documents.length) {
+    summary.textContent = "Add a PDF";
+  } else {
+    const strong = document.createElement("strong");
+    strong.textContent = documents.length === 1 ? "1 PDF" : `${documents.length} PDFs`;
+    const names = documents.length === 1 ? documents[0].name : `${documents[0].name} +${documents.length - 1}`;
+    summary.append(strong, ` · ${names}`);
+  }
+  const action = els.panel.classList.contains("is-open") ? "Hide" : "Show";
+  els.panelToggle.setAttribute("aria-label", `${action} documents: ${summary.textContent}`);
+}
+
 // ---------- Documents ----------
 
 function renderDocuments() {
@@ -94,6 +126,7 @@ function renderDocuments() {
   els.docCount.textContent = documents.length ? `${documents.length} / ${limits.max_documents}` : "";
   els.clearBtn.hidden = documents.length === 0;
   els.dropzone.classList.toggle("is-disabled", documents.length >= limits.max_documents);
+  renderPanelSummary();
   updateComposer();
 }
 
@@ -131,17 +164,21 @@ function checkFile(file) {
 }
 
 async function uploadFiles(fileList) {
+  let failed = false;
+  const fail = (row, message) => { failed = true; markRowFailed(row, message); };
+
   // One at a time: keeps server memory low and errors easy to read.
   for (const file of Array.from(fileList)) {
     const row = addPendingRow(file.name);
     if (state.documents.length >= state.limits.max_documents) {
-      markRowFailed(row, `You can add up to ${state.limits.max_documents} PDFs. Clear documents to add more.`);
+      fail(row, `You can add up to ${state.limits.max_documents} PDFs. Clear documents to add more.`);
       continue;
     }
     const problem = checkFile(file);
-    if (problem) { markRowFailed(row, problem); continue; }
+    if (problem) { fail(row, problem); continue; }
 
     state.uploading++;
+    renderPanelSummary();
     updateComposer();
     const slowHint = setTimeout(() => {
       if (row.isConnected) {
@@ -152,18 +189,26 @@ async function uploadFiles(fileList) {
       const body = new FormData();
       body.append("file", file);
       const res = await fetch("/api/documents", { method: "POST", body });
-      if (!res.ok) { markRowFailed(row, await errorMessage(res)); continue; }
+      if (!res.ok) { fail(row, await errorMessage(res)); continue; }
       const data = await res.json();
       row.remove();
       state.documents = data.documents;
       renderDocuments();
     } catch {
-      markRowFailed(row, "Upload failed. Check your connection and try again.");
+      fail(row, "Upload failed. Check your connection and try again.");
     } finally {
       clearTimeout(slowHint);
       state.uploading--;
+      renderPanelSummary();
       updateComposer();
     }
+  }
+
+  // On mobile, give the screen back to the chat once everything went in.
+  // If something failed, stay open so the error stays visible.
+  if (!failed && state.documents.length && mobileQuery.matches) {
+    setPanelOpen(false);
+    renderPanelSummary();
   }
 }
 
@@ -179,6 +224,7 @@ async function onClearClick() {
   const res = await fetch("/api/documents", { method: "DELETE" });
   if (res.ok) {
     state.documents = [];
+    setPanelOpen(true);
     renderDocuments();
     els.messages.querySelectorAll(".msg").forEach((m) => m.remove());
     els.empty.hidden = false;
@@ -198,9 +244,12 @@ function updateComposer() {
   const hasDocs = state.documents.length > 0;
   const canType = hasDocs && state.llmConfigured;
   els.question.disabled = !canType;
+  const narrow = narrowQuery.matches;
   els.question.placeholder = !state.llmConfigured
-    ? "Answers aren't available on this server right now"
-    : hasDocs ? "Ask a question about your PDFs" : "Add a PDF to start asking";
+    ? (narrow ? "Answers unavailable" : "Answers aren't available on this server right now")
+    : hasDocs
+      ? (narrow ? "Ask about your PDFs…" : "Ask a question about your PDFs")
+      : (narrow ? "Add a PDF first" : "Add a PDF to start asking");
   els.sendBtn.disabled = !canType || state.asking || !els.question.value.trim();
 }
 
@@ -402,6 +451,12 @@ window.addEventListener("drop", (e) => e.preventDefault());
 
 els.clearBtn.addEventListener("click", onClearClick);
 
+els.panelToggle.addEventListener("click", () => {
+  setPanelOpen(!els.panel.classList.contains("is-open"));
+  renderPanelSummary();
+});
+narrowQuery.addEventListener("change", updateComposer);
+
 els.question.addEventListener("input", () => { autosize(); updateComposer(); });
 els.question.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -437,5 +492,6 @@ els.messages.addEventListener("click", (e) => {
     showBanner("Answers are turned off: the server has no AI key configured. You can still upload PDFs.");
   }
   renderLimits();
+  setPanelOpen(state.documents.length === 0);
   renderDocuments();
 })();

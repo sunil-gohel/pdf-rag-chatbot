@@ -94,6 +94,10 @@ button:disabled { cursor: not-allowed; }
 
 .brand { display: flex; gap: 12px; align-items: flex-start; }
 
+.panel-body { display: flex; flex-direction: column; gap: 20px; flex: 1; }
+
+.panel-toggle { display: none; }
+
 .brand-mark {
   flex: none;
   display: grid; place-items: center;
@@ -275,6 +279,22 @@ button:disabled { cursor: not-allowed; }
 }
 .cite:hover { background: var(--accent); color: var(--accent-text); }
 
+button.cite { position: relative; }
+/* Invisible hit area: the chip stays 18px but takes taps across 32x32. */
+button.cite::before {
+  content: "";
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 32px; height: 32px;
+  transform: translate(-50%, -50%);
+}
+button.cite:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
 .notice {
   padding: 12px 14px;
   border-radius: var(--radius-sm);
@@ -345,13 +365,41 @@ button:disabled { cursor: not-allowed; }
 @media (max-width: 820px) {
   .app { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
   .panel {
-    gap: 14px;
-    padding: 16px 16px 14px;
+    gap: 10px;
+    padding: 6px 12px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
-    max-height: 46dvh;
+    overflow: visible;
   }
   .tagline, .privacy { display: none; }
+
+  /* Compact bar: logo + "1 PDF · name" + chevron. The whole bar is the toggle. */
+  .brand { align-items: center; gap: 10px; }
+  .brand-mark { width: 32px; height: 32px; border-radius: 9px; }
+  .brand-text {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .panel-toggle {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex: 1; min-width: 0; min-height: 44px;
+    padding: 0 4px;
+    border: 0; border-radius: 10px;
+    background: transparent;
+    text-align: left;
+  }
+  .panel-summary { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--muted); }
+  .panel-summary strong { color: var(--text); font-weight: 600; }
+  .chevron { flex: none; color: var(--muted); transition: transform 0.2s; }
+  .panel.is-open .chevron { transform: rotate(180deg); }
+
+  .panel:not(.is-open) .panel-body { display: none; }
+  .panel-body {
+    gap: 12px;
+    max-height: 55dvh;
+    overflow-y: auto;
+    padding-bottom: 8px;
+  }
   .dropzone { flex-direction: row; justify-content: center; padding: 14px; gap: 10px; }
   .dz-hint { display: none; }
   .messages { padding-top: 20px; }
