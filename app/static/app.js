@@ -215,7 +215,8 @@ function inline(text) {
   return text
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`]+)`/g, "<code>$1</code>")
-    .replace(/\[(\d{1,2})\]/g, '<button type="button" class="cite" data-n="$1" aria-label="Source $1">$1</button>');
+    // The server already turns 【n】 into [n]; accept both (and 【n†…】) just in case.
+    .replace(/[[【](\d{1,2})(?:†[^\]】\n]*)?[\]】]/g, '<button type="button" class="cite" data-n="$1" aria-label="Source $1">$1</button>');
 }
 
 function renderMarkdown(source) {

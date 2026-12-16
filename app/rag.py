@@ -18,7 +18,46 @@ from .vector_store import SearchHit
 NO_ANSWER_MESSAGE = "I couldn't find this in your documents. Try rephrasing, or ask about something the PDF covers."
 NOT_CONFIGURED_MESSAGE = "The server has no AI key set up yet, so it can't answer questions."
 
-_CITATION = re.compile(r"\[(\d+)\]")
+# A citation like [2]. gpt-oss sometimes writes 【2】 or 【2†L4-L9】 instead,
+# so both bracket styles (and an optional †suffix) count.
+_CITATION = re.compile(r"[\[【](\d{1,3})(?:†[^\]】\n]*)?[\]】]")
+_FULLWIDTH_CITATION = re.compile(r"【(\d{1,3})(?:†[^】\n]*)?】")
+_MAX_HELD_CITATION = 24  # longest unfinished 【… we wait on before giving up
+
+
+class CitationNormalizer:
+    """Rewrites 【n】 citations to [n] in a token stream.
+
+    A citation can be split across tokens ("【", "1", "】"), so an unfinished
+    one at the end of the text is held back until the next token completes it.
+    """
+
+    def __init__(self) -> None:
+        self._pending = ""
+
+    def feed(self, token: str) -> str:
+        text = _FULLWIDTH_CITATION.sub(r"[\1]", self._pending + token)
+        start = text.rfind("【")
+        if start != -1 and "】" not in text[start:] and len(text) - start <= _MAX_HELD_CITATION:
+            self._pending = text[start:]
+            return text[:start]
+        self._pending = ""
+        return text
+
+    def flush(self) -> str:
+        text, self._pending = self._pending, ""
+        return text
+
+
+def normalize_citations(tokens: Iterator[str]) -> Iterator[str]:
+    normalizer = CitationNormalizer()
+    for token in tokens:
+        out = normalizer.feed(token)
+        if out:
+            yield out
+    tail = normalizer.flush()
+    if tail:
+        yield tail
 
 
 def index_pdf(
@@ -82,7 +121,7 @@ def answer_events(
     deciding = True
 
     try:
-        for token in chat.stream(SYSTEM_PROMPT, user_message):
+        for token in normalize_citations(chat.stream(SYSTEM_PROMPT, user_message)):
             if not deciding:
                 answer.append(token)
                 yield {"type": "token", "text": token}
