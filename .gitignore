@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Virtual environments
+venv/
+.venv/
+env/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+
+# Editors
+.vscode/
+.idea/
+
+# Downloaded embedding models
+.model_cache/
+
+# Test / eval output
+.coverage
+htmlcov/
+
+# Local editor/agent settings
+.claude/

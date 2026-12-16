@@ -1,0 +1,36 @@
+# Render Blueprint: one free web service serving both the API and the UI.
+services:
+  - type: web
+    name: pdf-rag-chatbot
+    runtime: python
+    plan: free
+    # Download the embedding model during the build so visitors don't wait for it.
+    buildCommand: pip install -r requirements.txt && python scripts/download_model.py
+    # ONE worker only: sessions and their indexes live in this process's memory.
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
+    envVars:
+      # Render needs a full version here (major.minor.patch).
+      - key: PYTHON_VERSION
+        value: 3.11.11
+      # Secret: set it in the Render dashboard, never in this file.
+      - key: GROQ_API_KEY
+        sync: false
+      - key: GROQ_MODEL
+        value: openai/gpt-oss-120b
+      - key: GROQ_REASONING_EFFORT
+        value: low
+      - key: EMBEDDING_MODEL
+        value: BAAI/bge-small-en-v1.5
+      - key: EMBEDDING_CACHE_DIR
+        value: .model_cache
+      - key: MAX_UPLOAD_MB
+        value: "10"
+      - key: MAX_PAGES
+        value: "100"
+      - key: MIN_RELEVANCE
+        value: "0.48"
+      - key: SESSION_TTL_MINUTES
+        value: "30"
+      - key: RATE_LIMIT_PER_MINUTE
+        value: "20"

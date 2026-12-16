@@ -1,0 +1,10 @@
+# Runtime dependencies (Python 3.11). Kept minimal so the app fits in 512 MB RAM.
+fastapi==0.168.1
+uvicorn==0.58.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+pypdf==7.4.0
+fastembed==0.10.0
+faiss-cpu==1.16.1
+numpy==2.4.6
+groq==1.7.0

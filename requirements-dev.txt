@@ -1,0 +1,6 @@
+# Test, eval and memory-check tools (not installed on Render).
+-r requirements.txt
+pytest==9.2.0
+httpx==0.29.0
+psutil==7.2.2
+fpdf2==2.9.0
