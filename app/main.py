@@ -13,10 +13,11 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
+from .assets import NO_CACHE, file_versions, render_index, static_cache_control
 from .config import Settings, load_settings
 from .embeddings import Embedder, FastEmbedder
 from .llm import ChatModel, GroqChat
@@ -92,6 +93,10 @@ def create_app(
 
     max_body = settings.max_upload_bytes + 64 * 1024  # file plus multipart overhead
 
+    # Hash the frontend files once at startup; a deploy restarts the app.
+    asset_versions = file_versions(STATIC_DIR)
+    index_html = render_index((STATIC_DIR / "index.html").read_text(encoding="utf-8"), asset_versions)
+
     @app.middleware("http")
     async def session_and_limits(request: Request, call_next):
         # Refuse oversized uploads before reading the body.
@@ -114,6 +119,11 @@ def create_app(
             response.set_cookie(
                 SESSION_COOKIE, session_id, httponly=True, samesite="lax", secure=https
             )
+        path = request.url.path
+        if path.startswith("/static/") and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = static_cache_control(
+                path.removeprefix("/static/"), request.query_params.get("v"), asset_versions
+            )
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         return response
@@ -122,8 +132,10 @@ def create_app(
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+    def index() -> HTMLResponse:
+        # The browser re-checks the page on every visit, so it always sees the
+        # latest asset versions.
+        return HTMLResponse(index_html, headers={"Cache-Control": NO_CACHE})
 
     return app
 
