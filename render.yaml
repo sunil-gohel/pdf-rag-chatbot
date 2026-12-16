@@ -1,7 +1,7 @@
 # Render Blueprint: one free web service serving both the API and the UI.
 services:
   - type: web
-    name: pdf-rag-chatbot
+    name: sunil-pdf-chatbot
     runtime: python
     plan: free
     # Download the embedding model during the build so visitors don't wait for it.
