@@ -4,7 +4,22 @@ Upload PDFs and ask questions about them. Answers stream in word by word, come *
 
 Architecture inspired by open-source RAG demos; all code written from scratch.
 
-> **Screenshots:** _coming soon_. Add images to [`docs/`](docs/) and link them here.
+## Screenshots
+
+| View | Status |
+| --- | --- |
+| Desktop | _Coming soon_ |
+| Mobile | _Coming soon_ |
+| Answer with citations | _Coming soon_ |
+
+<!--
+To show the screenshots: save these files in docs/, then replace the table
+above with the lines below.
+
+![Desktop: documents panel and chat](docs/screenshot-desktop.png)
+![Mobile layout](docs/screenshot-mobile.png)
+![Streaming answer with page citations](docs/screenshot-citations.png)
+-->
 
 ## What it does
 
