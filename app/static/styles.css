@@ -110,6 +110,20 @@ button:disabled { cursor: not-allowed; }
 .brand h1 { font-size: 17px; font-weight: 650; }
 .tagline { margin: 2px 0 0; color: var(--muted); font-size: 13px; line-height: 1.4; }
 
+/* Desktop: center the logo on the title line only; the tagline sits under the title. */
+@media (min-width: 821px) {
+  .brand {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 12px;
+    align-items: center;
+  }
+  .brand-text { display: contents; }
+  .brand-mark { grid-column: 1; grid-row: 1; }
+  .brand h1 { grid-column: 2; grid-row: 1; }
+  .tagline { grid-column: 2; grid-row: 2; }
+}
+
 /* ---------- Banner ---------- */
 
 .banner {
