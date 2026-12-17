@@ -58,6 +58,7 @@ def test_api_streams_square_citations_and_maps_sources():
     events = [json.loads(line) for line in res.text.splitlines() if line.strip()]
     text = "".join(e["text"] for e in events if e["type"] == "token")
     assert text == "Dinner is at 7 pm [1]."
-    sources = next(e for e in events if e["type"] == "sources")["sources"]
-    assert [s["n"] for s in sources] == [1]
+    assert events[0]["type"] == "sources"
+    sources = events[0]["sources"]
+    assert sources[0]["n"] == 1
     assert sources[0]["page"] == 2

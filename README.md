@@ -28,8 +28,8 @@ above with the lines below.
 - **Real upload progress**: Uploading (bytes sent) → Reading pages → Indexing (chunks embedded so far, streamed by the server) → Ready. If something fails, the step that failed is marked with the reason.
 - **Suggested questions** once a PDF is ready: "What is this document about?", "List the key points", "What are the important dates or numbers?".
 - **Ask questions** in plain language and get a **streaming answer**.
-- **Citations** with every answer: file name, page number and a short excerpt. Sources fold away on mobile; clicking a citation number opens them and highlights its source.
-- **Copy an answer** with one click. The copied text keeps the `[n]` citations and lists the sources under it.
+- **Page citations inline**: every fact carries a small label with the page it came from, like `p.4`. With more than one PDF the label names the file too (`sample.pdf · p.4`, long names shortened). Citations side by side merge into one label (`p.2, p.3`), and screen readers hear "Source: sample.pdf, page 4".
+- **Copy an answer** with one click. Citations are copied as `(p.4)`.
 - **Refuses honestly**: if nothing in your PDFs is relevant, or the model finds no answer in the excerpts, you get "I couldn't find this in your documents" instead of general knowledge.
 - **Private per browser session**: each browser gets its own index. Clearing documents only affects your session, and idle sessions are deleted after 30 minutes. The uploaded file is deleted right after indexing; only the session's index stays, in memory.
 - **Clear messages** for scanned (image-only) PDFs, files that are too big or too long, rate limits, AI service errors and a sleeping free-tier server.
@@ -62,12 +62,12 @@ flowchart LR
     UI -- "question" --> API
     API -- "embed query, top-k" --> V
     API -- "relevant excerpts" --> LLM --> G
-    LLM -- "NDJSON stream:<br/>tokens → sources → done" --> UI
+    LLM -- "NDJSON stream:<br/>sources → tokens → done" --> UI
 ```
 
 **Upload:** the PDF is read in memory, split into page-numbered text, chunked, embedded, and added to that session's FAISS index. The upload (and any temp file the web server spooled it to) is then deleted.
 
-**Ask:** the question is embedded and the closest chunks are retrieved. Chunks below a relevance threshold are dropped. If none are left, the app answers "not found" without calling the LLM. Otherwise the numbered excerpts go to Groq with strict instructions to use only them and cite `[n]`. The reply streams to the browser as newline-delimited JSON, followed by the sources the answer actually cited.
+**Ask:** the question is embedded and the closest chunks are retrieved. Chunks below a relevance threshold are dropped. If none are left, the app answers "not found" without calling the LLM. Otherwise the numbered excerpts go to Groq with strict instructions to use only them and cite `[n]`. The reply streams to the browser as newline-delimited JSON. Just before the first word, the server sends which file and page each excerpt number `[n]` belongs to (no excerpt text), so the browser can show `[1]` as `p.4` while the answer is still streaming.
 
 ## Tech stack
 
@@ -115,7 +115,7 @@ Open <http://localhost:8000>. Try it with [`eval/sample.pdf`](eval/sample.pdf), 
 ### Tests, eval and memory check
 
 ```bash
-pytest                          # 101 tests, Groq is mocked (no key needed)
+pytest                          # 102 tests, Groq is mocked (no key needed); also runs the JS tests if Node is installed
 python eval/run_eval.py         # retrieval accuracy + threshold sweep
 python scripts/memory_check.py  # peak RAM while indexing a 100-page PDF
 ```

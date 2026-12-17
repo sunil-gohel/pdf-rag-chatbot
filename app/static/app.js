@@ -406,21 +406,30 @@ function autosize() {
 
 // ---------- Markdown (small, safe subset) ----------
 
-function inline(text) {
+// A citation group plus the punctuation right after it, kept on one line so a
+// wrapped line never starts with a lone "." after a chip.
+const CITE_WITH_PUNCT = new RegExp(`(${Citations.GROUP.source})([.,;:!?)]*)`, "g");
+
+// `cites` = { sourcesByN, multiDoc } for this answer; see citations.js.
+function inline(text, cites) {
   return text
     .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`]+)`/g, "<code>$1</code>")
-    // The server already turns 【n】 into [n]; accept both (and 【n†…】) just in case.
-    .replace(/[[【](\d{1,2})(?:†[^\]】\n]*)?[\]】]/g, '<button type="button" class="cite" data-n="$1" aria-label="Source $1">$1</button>');
+    .replace(CITE_WITH_PUNCT, (_, group, punct) => {
+      const chips = Citations.chipsHtml(group, cites.sourcesByN, cites.multiDoc, escapeHtml);
+      const last = chips.lastIndexOf('<span class="cite">');
+      if (last < 0) return chips + punct;
+      return `${chips.slice(0, last)}<span class="cite-wrap">${chips.slice(last)}${punct}</span>`;
+    });
 }
 
-function renderMarkdown(source) {
+function renderMarkdown(source, cites = { sourcesByN: new Map(), multiDoc: false }) {
   const lines = escapeHtml(source).split("\n");
   const out = [];
   let list = null; // "ul" | "ol"
   let para = [];
 
-  const flushPara = () => { if (para.length) { out.push(`<p>${inline(para.join(" "))}</p>`); para = []; } };
+  const flushPara = () => { if (para.length) { out.push(`<p>${inline(para.join(" "), cites)}</p>`); para = []; } };
   const closeList = () => { if (list) { out.push(`</${list}>`); list = null; } };
 
   for (const raw of lines) {
@@ -433,10 +442,10 @@ function renderMarkdown(source) {
       flushPara();
       const type = bullet ? "ul" : "ol";
       if (list !== type) { closeList(); out.push(`<${type}>`); list = type; }
-      out.push(`<li>${inline((bullet || numbered)[1])}</li>`);
+      out.push(`<li>${inline((bullet || numbered)[1], cites)}</li>`);
     } else if (heading) {
       flushPara(); closeList();
-      out.push(`<h3>${inline(heading[1])}</h3>`);
+      out.push(`<h3>${inline(heading[1], cites)}</h3>`);
     } else if (!line) {
       flushPara(); closeList();
     } else {
@@ -462,80 +471,33 @@ function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
 
-const CHEVRON = '<svg class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const COPY_ICON = '<svg class="icon-copy" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="8.75" y="8.75" width="11.5" height="11.5" rx="2.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15.25 8.75V5A1.25 1.25 0 0 0 14 3.75H5A1.25 1.25 0 0 0 3.75 5v9A1.25 1.25 0 0 0 5 15.25h3.75" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
 const CHECK_ICON = '<svg class="icon-check" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-let sourcesSeq = 0;
-
-// Under each finished answer: "N sources" toggle (closed on mobile, open on desktop) + Copy.
-function renderAnswerFooter(msg, sources, getText) {
-  const id = `sources-${++sourcesSeq}`;
+// Under each finished answer: a Copy button.
+function renderAnswerActions(msg, getText, cites) {
   const bar = document.createElement("div");
   bar.className = "answer-actions";
-
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "sources-toggle";
-  toggle.setAttribute("aria-controls", id);
-  toggle.innerHTML = `<span>${plural(sources.length, "source")}</span>${CHEVRON}`;
-
   const copy = document.createElement("button");
   copy.type = "button";
   copy.className = "copy-btn";
   copy.setAttribute("aria-label", "Copy answer");
   copy.title = "Copy answer";
   copy.innerHTML = `${COPY_ICON}${CHECK_ICON}<span class="copy-feedback" aria-hidden="true"></span>`;
-  copy.addEventListener("click", () => copyAnswer(copy, getText(), sources));
-
-  bar.append(toggle, copy);
-
-  const box = document.createElement("div");
-  box.className = "sources";
-  box.id = id;
-  for (const s of sources) {
-    const card = document.createElement("div");
-    card.className = "source";
-    card.dataset.n = s.n;
-    card.innerHTML = `
-      <span class="cite" aria-hidden="true">${s.n}</span>
-      <div class="source-ref">${escapeHtml(s.doc)} <span>· page ${s.page}</span></div>
-      <div class="source-excerpt">${escapeHtml(s.excerpt)}</div>`;
-    box.appendChild(card);
-  }
-  msg.append(bar, box);
-  toggle.addEventListener("click", () => setSourcesOpen(msg, toggle.getAttribute("aria-expanded") !== "true"));
-  setSourcesOpen(msg, !mobileQuery.matches);
-}
-
-function setSourcesOpen(msg, open) {
-  const toggle = msg.querySelector(".sources-toggle");
-  const box = msg.querySelector(".sources");
-  if (!toggle || !box) return;
-  toggle.setAttribute("aria-expanded", String(open));
-  box.hidden = !open;
-}
-
-function highlightSource(msg, n) {
-  setSourcesOpen(msg, true);
-  const card = msg.querySelector(`.source[data-n="${n}"]`);
-  if (!card) return;
-  card.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  card.classList.add("is-highlight");
-  setTimeout(() => card.classList.remove("is-highlight"), 1600);
+  copy.addEventListener("click", () => copyAnswer(copy, getText(), cites));
+  bar.append(copy);
+  msg.append(bar);
 }
 
 // ---------- Copy answer ----------
 
-// Plain text: markdown marks removed, [n] citations kept, sources listed so [n] still means something.
-function answerAsText(markdown, sources) {
+// Plain text: markdown marks removed, citations written as "(p.4)".
+function answerAsText(markdown, cites) {
   const body = markdown
     .replace(/\*\*(.+?)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
-    .replace(/^#{1,4}\s+/gm, "")
-    .trim();
-  const refs = sources.map((s) => `[${s.n}] ${s.doc}, page ${s.page}`).join("\n");
-  return refs ? `${body}\n\nSources:\n${refs}` : body;
+    .replace(/^#{1,4}\s+/gm, "");
+  return Citations.citationsAsText(body, cites.sourcesByN, cites.multiDoc).trim();
 }
 
 async function writeClipboard(text) {
@@ -555,11 +517,11 @@ async function writeClipboard(text) {
   if (!ok) throw new Error("copy failed");
 }
 
-async function copyAnswer(button, markdown, sources) {
+async function copyAnswer(button, markdown, cites) {
   const feedback = button.querySelector(".copy-feedback");
   let ok = true;
   try {
-    await writeClipboard(answerAsText(markdown, sources));
+    await writeClipboard(answerAsText(markdown, cites));
   } catch {
     ok = false;
   }
@@ -600,7 +562,9 @@ async function ask(question) {
   let answerEl = null;
   let text = "";
   let frame = 0;
-  const paint = () => { frame = 0; answerEl.innerHTML = renderMarkdown(text); scrollToBottom(); };
+  // File names show in chips only when the session has more than one PDF.
+  const cites = { sourcesByN: new Map(), multiDoc: state.documents.length > 1 };
+  const paint = () => { frame = 0; answerEl.innerHTML = renderMarkdown(text, cites); scrollToBottom(); };
 
   const handle = (event) => {
     if (event.type === "token") {
@@ -613,7 +577,11 @@ async function ask(question) {
       text += event.text;
       if (!frame) frame = requestAnimationFrame(paint);
     } else if (event.type === "sources") {
-      renderAnswerFooter(botMsg, event.sources, () => text);
+      // Arrives before the first token, so chips can show page numbers while streaming.
+      for (const s of event.sources) cites.sourcesByN.set(s.n, s);
+    } else if (event.type === "done") {
+      if (frame) { cancelAnimationFrame(frame); paint(); }
+      if (answerEl) renderAnswerActions(botMsg, () => text, cites);
     } else if (event.type === "no_answer") {
       showNotice(botMsg, event.message);
     } else if (event.type === "error") {
@@ -716,11 +684,6 @@ els.form.addEventListener("submit", (e) => {
   els.question.value = "";
   autosize();
   ask(question);
-});
-
-els.messages.addEventListener("click", (e) => {
-  const cite = e.target.closest("button.cite");
-  if (cite) highlightSource(cite.closest(".msg"), cite.dataset.n);
 });
 
 // ---------- Start ----------

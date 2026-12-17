@@ -69,14 +69,16 @@ def test_upload_then_ask_streams_answer_with_citation():
 
     assert res.headers["content-type"].startswith("application/x-ndjson")
     types = [e["type"] for e in events]
-    assert types == ["token", "token", "sources", "done"]
+    # Sources come first, so the UI can label [1] as "p.2" while the answer streams.
+    assert types == ["sources", "token", "token", "done"]
     assert "".join(e["text"] for e in events if e["type"] == "token") == "Dinner is at 7 pm [1]."
 
-    sources = events[2]["sources"]
-    assert [s["n"] for s in sources] == [1]  # only the cited excerpt
+    sources = events[0]["sources"]
+    assert [s["n"] for s in sources] == list(range(1, len(sources) + 1))  # every excerpt the model saw
     assert sources[0]["doc"] == "handbook.pdf"
     assert sources[0]["page"] == 2
-    assert "Dinner" in sources[0]["excerpt"]
+    # Only what the citation labels need: no excerpt text goes back to the browser.
+    assert all(set(s) == {"n", "doc", "page", "score"} for s in sources)
 
     # The model only ever sees retrieved excerpts, labelled with file and page.
     system, user = chat.calls[0]
@@ -106,7 +108,8 @@ def test_llm_error_mid_stream_is_reported():
     with make_client(chat=chat) as client:
         upload(client)
         _, events = ask(client, "dinner")
-    assert events[0] == {"type": "token", "text": "Partial answer"}
+    assert [e["type"] for e in events] == ["sources", "token", "error"]
+    assert events[1] == {"type": "token", "text": "Partial answer"}
     assert events[-1] == {"type": "error", "message": "The AI service is busy right now."}
 
 

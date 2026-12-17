@@ -124,13 +124,6 @@ def index_pdf(
     return add_document(session, embedder, settings, parse_pdf(settings, filename, data))
 
 
-def excerpt(text: str, limit: int = 240) -> str:
-    if len(text) <= limit:
-        return text
-    cut = text.rfind(" ", 0, limit)
-    return text[: cut if cut > limit // 2 else limit].rstrip(" ,;:") + "…"
-
-
 def retrieve(session: Session, embedder: Embedder, settings: Settings, question: str) -> list[SearchHit]:
     """Chunks to answer from, or [] when the documents don't cover the question.
 
@@ -185,7 +178,11 @@ def answer_events(
     settings: Settings,
     question: str,
 ) -> Iterator[dict[str, Any]]:
-    """Yield the events the browser renders: tokens, then sources, then done.
+    """Yield the events the browser renders: sources, then tokens, then done.
+
+    "sources" maps each excerpt number [n] to its file and page. It comes before
+    the first token, so citation chips can show "p.4" while the answer streams.
+    It is only sent once we know the model is answering (not NOT_FOUND).
 
     Other possible events: no_answer (nothing relevant / model said so) and
     error (with a message that is safe to show).
@@ -199,15 +196,20 @@ def answer_events(
         return
 
     user_message = build_user_message(question, hits)
-    answer: list[str] = []
     # Hold back the start of the reply until we know it isn't the NOT_FOUND marker.
     held = ""
     deciding = True
+    sources = {
+        "type": "sources",
+        "sources": [
+            {"n": n, "doc": hit.chunk.doc_name, "page": hit.chunk.page, "score": round(hit.score, 3)}
+            for n, hit in enumerate(hits, start=1)
+        ],
+    }
 
     try:
         for token in normalize_citations(chat.stream(SYSTEM_PROMPT, user_message)):
             if not deciding:
-                answer.append(token)
                 yield {"type": "token", "text": token}
                 continue
             held += token
@@ -215,7 +217,7 @@ def answer_events(
             if NOT_FOUND.startswith(start) or start.startswith(NOT_FOUND):
                 continue
             deciding = False
-            answer.append(held)
+            yield sources
             yield {"type": "token", "text": held}
     except LLMError as exc:
         yield {"type": "error", "message": str(exc)}
@@ -225,20 +227,4 @@ def answer_events(
         yield {"type": "no_answer", "message": NO_ANSWER_MESSAGE}
         return
 
-    text = "".join(answer)
-    cited = sorted({int(n) for n in _CITATION.findall(text) if 1 <= int(n) <= len(hits)})
-    numbers = cited or list(range(1, len(hits) + 1))
-    yield {
-        "type": "sources",
-        "sources": [
-            {
-                "n": n,
-                "doc": hits[n - 1].chunk.doc_name,
-                "page": hits[n - 1].chunk.page,
-                "excerpt": excerpt(hits[n - 1].chunk.text),
-                "score": round(hits[n - 1].score, 3),
-            }
-            for n in numbers
-        ],
-    }
     yield {"type": "done"}
