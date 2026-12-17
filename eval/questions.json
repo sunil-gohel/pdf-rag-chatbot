@@ -11,5 +11,14 @@
   {"question": "Can I share GPS locations of rare plants?", "page": 5},
   {"question": "What is the capital of France?", "page": null, "kind": "off_topic"},
   {"question": "How do I reset my iPhone to factory settings?", "page": null, "kind": "off_topic"},
-  {"question": "How many bears were sighted at the station last year?", "page": null, "kind": "near_topic"}
+  {"question": "How many bears were sighted at the station last year?", "page": null, "kind": "near_topic"},
+  {"question": "What is this document about?", "kind": "overview", "must_include": [1]},
+  {"question": "List the key points", "kind": "overview", "must_include": [1]},
+  {"question": "What are the important dates or numbers?", "kind": "overview", "must_include": [1]},
+  {"question": "Summarize the safety rules", "kind": "topic_summary", "must_include": [2]},
+  {"question": "What are the key points of the data policy?", "kind": "topic_summary", "must_include": [5]},
+  {"question": "Give me an overview of the meals and daily schedule", "kind": "topic_summary", "must_include": [4]},
+  {"question": "Summarize the history of France", "kind": "summary_off_topic"},
+  {"question": "What are the key points of World War 2?", "kind": "summary_off_topic"},
+  {"question": "Give me an overview of quantum computing", "kind": "summary_off_topic"}
 ]

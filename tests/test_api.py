@@ -31,6 +31,10 @@ def upload(client, data=HANDBOOK, name="handbook.pdf"):
     return client.post("/api/documents", files={"file": (name, data, "application/pdf")})
 
 
+def stream_events(res):
+    return [json.loads(line) for line in res.text.splitlines() if line.strip()]
+
+
 def ask(client, question):
     res = client.post("/api/ask", json={"question": question})
     events = [json.loads(line) for line in res.text.splitlines() if line.strip()]
@@ -56,7 +60,9 @@ def test_upload_then_ask_streams_answer_with_citation():
     with make_client(chat=chat) as client:
         res = upload(client)
         assert res.status_code == 200
-        assert res.json()["document"]["pages"] == 2
+        done = stream_events(res)[-1]
+        assert done["type"] == "done"
+        assert done["document"]["pages"] == 2
         assert SESSION_COOKIE in client.cookies
 
         res, events = ask(client, "When is dinner served?")

@@ -64,8 +64,24 @@
               <li><span>2</span>Ask a question in plain language.</li>
               <li><span>3</span>Get an answer with the file and page it came from. If the answer isn't in your PDFs, it says so.</li>
             </ol>
+            <div id="sample-cta" class="sample-cta" hidden>
+              <button id="sample-btn" class="btn-primary" type="button">Try with a sample PDF</button>
+              <p class="sample-note">A 5-page made-up field station handbook. No file needed.</p>
+            </div>
           </div>
         </div>
+      </div>
+
+      <div id="suggestions" class="suggestions" role="group" aria-label="Suggested questions" hidden>
+        <button type="button" class="chip" data-question="What is this document about?" aria-label="Ask: What is this document about?">
+          <span class="chip-long">What is this document about?</span><span class="chip-short" aria-hidden="true">What's this about?</span>
+        </button>
+        <button type="button" class="chip" data-question="List the key points" aria-label="Ask: List the key points">
+          <span class="chip-long">List the key points</span><span class="chip-short" aria-hidden="true">Key points</span>
+        </button>
+        <button type="button" class="chip" data-question="What are the important dates or numbers?" aria-label="Ask: What are the important dates or numbers?">
+          <span class="chip-long">What are the important dates or numbers?</span><span class="chip-short" aria-hidden="true">Dates &amp; numbers</span>
+        </button>
       </div>
 
       <form id="ask-form" class="composer" autocomplete="off">
@@ -78,11 +94,23 @@
     </main>
   </div>
 
+  <!-- Screen reader announcements for upload progress and copy feedback. -->
+  <div id="sr-status" class="visually-hidden" role="status" aria-live="polite"></div>
+
   <template id="tpl-doc">
     <li class="doc">
       <span class="doc-icon" aria-hidden="true">PDF</span>
       <span class="doc-text"><span class="doc-name"></span><span class="doc-meta"></span></span>
     </li>
+  </template>
+
+  <template id="tpl-steps">
+    <ol class="progress-steps" aria-label="Progress">
+      <li data-step="upload"><i aria-hidden="true"></i><span>Uploading</span></li>
+      <li data-step="read"><i aria-hidden="true"></i><span>Reading pages</span></li>
+      <li data-step="index"><i aria-hidden="true"></i><span>Indexing</span></li>
+      <li data-step="ready"><i aria-hidden="true"></i><span>Ready</span></li>
+    </ol>
   </template>
 </body>
 </html>

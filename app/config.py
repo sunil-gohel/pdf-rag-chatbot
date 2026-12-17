@@ -48,6 +48,10 @@ class Settings:
     chunk_overlap: int = 150
     top_k: int = 4
     min_relevance: float = 0.48
+    # Summary-style questions (see app/intent.py).
+    summary_top_k: int = 8
+    summary_min_relevance: float = 0.30
+    summary_topic_min_relevance: float = 0.60
 
     session_ttl_minutes: int = 30
     max_sessions: int = 100
@@ -85,6 +89,11 @@ def load_settings() -> Settings:
         chunk_overlap=_int("CHUNK_OVERLAP", Settings.chunk_overlap),
         top_k=_int("TOP_K", Settings.top_k),
         min_relevance=_float("MIN_RELEVANCE", Settings.min_relevance),
+        summary_top_k=_int("SUMMARY_TOP_K", Settings.summary_top_k),
+        summary_min_relevance=_float("SUMMARY_MIN_RELEVANCE", Settings.summary_min_relevance),
+        summary_topic_min_relevance=_float(
+            "SUMMARY_TOPIC_MIN_RELEVANCE", Settings.summary_topic_min_relevance
+        ),
         session_ttl_minutes=_int("SESSION_TTL_MINUTES", Settings.session_ttl_minutes),
         max_sessions=_int("MAX_SESSIONS", Settings.max_sessions),
         rate_limit_per_minute=_int("RATE_LIMIT_PER_MINUTE", Settings.rate_limit_per_minute),

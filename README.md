@@ -23,9 +23,13 @@ above with the lines below.
 
 ## What it does
 
+- **Try it without a file**: "Try with a sample PDF" loads a small made-up handbook, so a visitor can test the app in one click.
 - **Upload PDFs** by drag and drop or file picker. Up to 5 PDFs per session, each up to 10 MB and 100 pages (all configurable).
+- **Real upload progress**: Uploading (bytes sent) → Reading pages → Indexing (chunks embedded so far, streamed by the server) → Ready. If something fails, the step that failed is marked with the reason.
+- **Suggested questions** once a PDF is ready: "What is this document about?", "List the key points", "What are the important dates or numbers?".
 - **Ask questions** in plain language and get a **streaming answer**.
-- **Citations** with every answer: file name, page number and a short excerpt. Click a citation number to jump to its source.
+- **Citations** with every answer: file name, page number and a short excerpt. Sources fold away on mobile; clicking a citation number opens them and highlights its source.
+- **Copy an answer** with one click. The copied text keeps the `[n]` citations and lists the sources under it.
 - **Refuses honestly**: if nothing in your PDFs is relevant, or the model finds no answer in the excerpts, you get "I couldn't find this in your documents" instead of general knowledge.
 - **Private per browser session**: each browser gets its own index. Clearing documents only affects your session, and idle sessions are deleted after 30 minutes. The uploaded file is deleted right after indexing; only the session's index stays, in memory.
 - **Clear messages** for scanned (image-only) PDFs, files that are too big or too long, rate limits, AI service errors and a sleeping free-tier server.
@@ -86,6 +90,7 @@ flowchart LR
 - **One service, custom UI.** FastAPI serves the API and the static frontend from one process: one URL, one cold start, less memory than a separate Streamlit service, and full control over the design.
 - **Chunks never cross pages,** so every citation points at exactly one page.
 - **Two guards against made-up answers.** A cosine-similarity floor (`MIN_RELEVANCE`, tuned with the eval) refuses off-topic questions before calling the LLM. For questions that are on-topic but not answered by the PDF, the model is told to reply with a fixed marker, which the server turns into a friendly "not found" message.
+- **Summary questions get a wider net.** "What is this document about?" is vague, so it matches the document weakly and would fail the normal relevance floor. [`app/intent.py`](app/intent.py) spots summary-style questions. A whole-document summary sends more excerpts (`SUMMARY_TOP_K`), always includes the start of each PDF, and puts them in reading order. A summary of a named subject ("Summarize the history of France") is checked against that subject alone, with its own floor (`SUMMARY_TOPIC_MIN_RELEVANCE`), so a summary-shaped question can't sneak an off-topic subject past the guard.
 - **Reasoning stays hidden.** gpt-oss models think before answering. The app sends `include_reasoning=false` so that text never reaches the user, and `reasoning_effort` (default `low`) is configurable.
 - **In-memory sessions.** No database, and nothing kept on disk. The trade-off is that the server must run with **one uvicorn worker** and data is lost on restart (see limitations).
 - **Honest UI.** The limits shown in the UI come from the server's real settings. Features that don't exist (like scanned-PDF OCR or chat history) aren't shown.
@@ -110,18 +115,20 @@ Open <http://localhost:8000>. Try it with [`eval/sample.pdf`](eval/sample.pdf), 
 ### Tests, eval and memory check
 
 ```bash
-pytest                          # 53 tests, Groq is mocked (no key needed)
+pytest                          # 101 tests, Groq is mocked (no key needed)
 python eval/run_eval.py         # retrieval accuracy + threshold sweep
 python scripts/memory_check.py  # peak RAM while indexing a 100-page PDF
 ```
 
 ## Evaluation
 
-[`eval/run_eval.py`](eval/run_eval.py) indexes `eval/sample.pdf` with the real embedding model and asks the questions in [`eval/questions.json`](eval/questions.json): 10 with a known answer page, 2 off-topic, and 1 near-topic question that the PDF can't answer. Results on the current settings:
+[`eval/run_eval.py`](eval/run_eval.py) indexes `eval/sample.pdf` with the real embedding model and asks the questions in [`eval/questions.json`](eval/questions.json): 10 with a known answer page, 2 off-topic, 1 near-topic question that the PDF can't answer, and 9 summary-style questions. Results on the current settings:
 
 - **hit@1: 9/10**, **hit@4: 10/10** (the right page is in the excerpts sent to the LLM for every question).
 - Threshold sweep: every answerable question keeps its page and both off-topic questions are refused for any `MIN_RELEVANCE` between **0.42 and 0.52**. The default is **0.48**.
 - The near-topic question scores like a real one, so retrieval can't reject it. The LLM's "not in documents" rule handles that case.
+- **Summary checks: 9/9.** The three suggested questions send all 5 pages, starting with page 1. Topic summaries (safety rules, data policy, meals) reach their pages. Summary-shaped off-topic questions (history of France, World War 2, quantum computing) are refused before the LLM is called.
+- Topic-gate sweep: all on-topic summaries are kept and all off-topic ones refused for any `SUMMARY_TOPIC_MIN_RELEVANCE` between **0.54 and 0.66**. The default is **0.60**.
 
 The sample is small (5 pages), so treat these numbers as a sanity check, not a benchmark.
 
@@ -165,8 +172,10 @@ All settings are environment variables. See [`.env.example`](.env.example).
 | `MAX_UPLOAD_MB` / `MAX_PAGES` / `MAX_DOCS_PER_SESSION` | `10` / `100` / `5` | Upload limits |
 | `CHUNK_SIZE` / `CHUNK_OVERLAP` | `900` / `150` | Characters |
 | `TOP_K` / `MIN_RELEVANCE` | `4` / `0.48` | Retrieval |
+| `SUMMARY_TOP_K` / `SUMMARY_MIN_RELEVANCE` | `8` / `0.30` | Retrieval for whole-document summaries |
+| `SUMMARY_TOPIC_MIN_RELEVANCE` | `0.60` | Floor for summaries of a named subject |
 | `SESSION_TTL_MINUTES` | `30` | Idle time before a session is deleted |
-| `RATE_LIMIT_PER_MINUTE` | `20` | Uploads + questions per IP per minute |
+| `RATE_LIMIT_PER_MINUTE` | `20` | Uploads (including the sample PDF) + questions per IP per minute |
 
 ## Limitations
 

@@ -51,3 +51,46 @@ def test_relevance_floor_drops_unrelated_questions(embedder, session):
     floor = load_settings().min_relevance
     hits = retrieve(session, embedder, make_settings(min_relevance=floor), "What is the capital of France?")
     assert hits == []
+
+
+# ---------- Summary-style questions (see app/intent.py) ----------
+
+SUGGESTED = [
+    "What is this document about?",
+    "List the key points",
+    "What are the important dates or numbers?",
+]
+
+
+@pytest.mark.parametrize("question", SUGGESTED)
+def test_suggested_questions_reach_the_intro_page(embedder, session, question):
+    """The intro (page 1) scores low for vague questions; overviews must still include it."""
+    hits = retrieve(session, embedder, load_settings(), question)
+    pages = [h.chunk.page for h in hits]
+    assert 1 in pages
+    assert pages == sorted(pages)  # reading order, so a summary reads front to back
+    assert len(hits) <= load_settings().summary_top_k
+
+
+def test_topic_summary_finds_its_page(embedder, session):
+    hits = retrieve(session, embedder, load_settings(), "Summarize the safety rules")
+    assert 2 in [h.chunk.page for h in hits]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Summarize the history of France",
+        "What are the key points of World War 2?",
+        "Give me an overview of quantum computing",
+    ],
+)
+def test_summary_shaped_off_topic_questions_are_refused(embedder, session, question):
+    assert retrieve(session, embedder, load_settings(), question) == []
+
+
+def test_first_chunk_hits_returns_one_opening_per_document(embedder, session):
+    query = embedder.embed_query("anything")
+    openings = session.store.first_chunk_hits(query)
+    assert [(h.chunk.doc_name, h.chunk.page) for h in openings] == [("sample.pdf", 1)]
+    assert -1.0 <= openings[0].score <= 1.0

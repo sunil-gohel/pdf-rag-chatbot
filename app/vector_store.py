@@ -46,3 +46,16 @@ class VectorStore:
             for s, i in zip(scores[0], ids[0])
             if i != -1
         ]
+
+    def first_chunk_hits(self, query_vector: np.ndarray) -> list[SearchHit]:
+        """The opening chunk of every document, scored against the query."""
+        query = np.asarray(query_vector, dtype=np.float32).reshape(-1)
+        seen: set[str] = set()
+        hits: list[SearchHit] = []
+        for i, chunk in enumerate(self._chunks):
+            if chunk.doc_id in seen:
+                continue
+            seen.add(chunk.doc_id)
+            score = float(np.dot(self._index.reconstruct(i), query))
+            hits.append(SearchHit(chunk=chunk, score=score))
+        return hits

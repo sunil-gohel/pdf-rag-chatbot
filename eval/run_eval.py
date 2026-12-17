@@ -11,6 +11,11 @@ eval/questions.json, and prints:
 "near_topic" questions mention things in the PDF but ask for a fact it doesn't
 have. Retrieval can't tell those apart; the LLM's "not in documents" rule
 handles them, so they're reported but not used to pick the threshold.
+
+  3. summary questions (see app/intent.py): whole-document overviews must
+     include the intro page, topic summaries must reach their page, and
+     summary-shaped questions about other subjects must be refused, plus a
+     sweep of SUMMARY_TOPIC_MIN_RELEVANCE.
 No Groq key is needed.
 """
 
@@ -18,6 +23,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,7 +31,8 @@ sys.path.insert(0, str(ROOT))
 
 from app.config import load_settings  # noqa: E402
 from app.embeddings import FastEmbedder  # noqa: E402
-from app.rag import index_pdf  # noqa: E402
+from app.intent import plan_query  # noqa: E402
+from app.rag import index_pdf, retrieve  # noqa: E402
 from app.sessions import SessionManager  # noqa: E402
 
 HERE = Path(__file__).parent
@@ -38,6 +45,10 @@ def main() -> None:
     session = SessionManager(embedder.dim, 600, 1).get_or_create("eval")
     info = index_pdf(session, embedder, settings, "sample.pdf", (HERE / "sample.pdf").read_bytes())
     print(f"Indexed sample.pdf: {info.pages} pages, {info.chunks} chunks, model {settings.embedding_model}\n")
+
+    summary_kinds = {"overview", "topic_summary", "summary_off_topic"}
+    summary_questions = [q for q in questions if q.get("kind") in summary_kinds]
+    questions = [q for q in questions if q.get("kind") not in summary_kinds]
 
     rows = []
     for q in questions:
@@ -82,6 +93,52 @@ def main() -> None:
               f"(current {settings.min_relevance:.2f}).")
     else:
         print("\nNo threshold keeps every answerable question; check chunking or the model.")
+
+    summary_report(session, embedder, settings, summary_questions)
+
+
+def summary_report(session, embedder, settings, questions) -> None:
+    print("\n--- Summary-style questions ---")
+    print(f"{'question':52} {'plan':14} {'pages sent to LLM':18} result")
+    passed = 0
+    for q in questions:
+        plan = plan_query(q["question"])
+        pages = sorted({h.chunk.page for h in retrieve(session, embedder, settings, q["question"])})
+        if q["kind"] == "summary_off_topic":
+            ok = not pages
+        else:
+            ok = plan.kind == q["kind"] and all(p in pages for p in q["must_include"])
+        passed += ok
+        label = plan.kind if not plan.topic else f"topic:{plan.topic}"[:14]
+        shown = ",".join(map(str, pages)) or "refused"
+        print(f"{q['question'][:52]:52} {label:14} {shown:18} {'ok' if ok else 'FAIL'}")
+    print(f"\nsummary checks: {passed}/{len(questions)}")
+
+    # Sweep the topic gate: on-topic summaries must pass, off-topic ones must be refused.
+    topical = [q for q in questions if q["kind"] in {"topic_summary", "summary_off_topic"}]
+    print(f"\n{'topic gate':>10}  {'on-topic kept':>13}  {'off-topic refused':>17}")
+    best = []
+    for step in range(40, 71, 2):
+        t = step / 100
+        tuned = replace(settings, summary_topic_min_relevance=t)
+        kept = refused = 0
+        for q in topical:
+            got = retrieve(session, embedder, tuned, q["question"])
+            if q["kind"] == "topic_summary":
+                kept += bool(got)
+            else:
+                refused += not got
+        n_in = sum(q["kind"] == "topic_summary" for q in topical)
+        n_out = len(topical) - n_in
+        print(f"{t:10.2f}  {kept:>6}/{n_in:<6}  {refused:>9}/{n_out:<7}")
+        if kept == n_in and refused == n_out:
+            best.append(t)
+    if best:
+        pick = round(best[len(best) // 2], 2)
+        print(f"\nTopic gate works from {best[0]:.2f} to {best[-1]:.2f}. Suggested "
+              f"SUMMARY_TOPIC_MIN_RELEVANCE={pick:.2f} (current {settings.summary_topic_min_relevance:.2f}).")
+    else:
+        print("\nNo topic gate separates these questions.")
 
 
 if __name__ == "__main__":

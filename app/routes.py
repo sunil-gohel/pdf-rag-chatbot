@@ -12,14 +12,18 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .config import Settings
+from .config import ROOT_DIR, Settings
 from .pdf_loader import PDFError
-from .rag import answer_events, index_pdf
+from .rag import add_document_steps, answer_events, parse_pdf
 from .rate_limit import client_ip
 from .sessions import Session
 
 log = logging.getLogger(__name__)
 router = APIRouter()
+
+SAMPLE_PDF = ROOT_DIR / "eval" / "sample.pdf"
+SAMPLE_NAME = "sample-handbook.pdf"
+NDJSON_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
 
 
 class AskBody(BaseModel):
@@ -81,23 +85,67 @@ def get_session(request: Request) -> dict:
     }
 
 
+def _check_can_add(session: Session, settings: Settings, name: str) -> None:
+    if len(session.documents) >= settings.max_docs_per_session:
+        raise HTTPException(
+            400,
+            f"You can add up to {settings.max_docs_per_session} PDFs. Clear documents to add more.",
+        )
+    if any(d.name == name for d in session.documents):
+        raise HTTPException(409, f"“{name}” is already added.")
+
+
+def _index_response(request: Request, session: Session, name: str, data: bytes) -> StreamingResponse:
+    """Read the PDF now (errors become a plain 4xx), then stream indexing progress.
+
+    Stream events, one JSON object per line:
+      {"type": "stage", "stage": "indexing", "pages": 5, "done": 0, "total": 12}
+      {"type": "progress", "done": 12, "total": 12}
+      {"type": "done", "document": {...}, "documents": [...]}
+      {"type": "error", "stage": "indexing", "message": "..."}
+    """
+    settings = _settings(request)
+    try:
+        parsed = parse_pdf(settings, name, data)
+    except PDFError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    finally:
+        del data
+    embedder = request.app.state.embedder
+
+    def events() -> Iterator[str]:
+        total = len(parsed.chunks)
+        yield _line({"type": "stage", "stage": "indexing", "pages": parsed.pages, "done": 0, "total": total})
+        try:
+            for step in add_document_steps(session, embedder, settings, parsed):
+                if step["type"] == "progress":
+                    yield _line(step)
+                else:
+                    info = step["document"]
+                    log.info("Indexed %d pages / %d chunks", info.pages, info.chunks)
+                    yield _line({"type": "done", "document": asdict(info), "documents": _documents(session)})
+        except PDFError as exc:
+            yield _line({"type": "error", "stage": "indexing", "message": str(exc)})
+        except Exception:
+            log.exception("Indexing failed")
+            yield _line({"type": "error", "stage": "indexing", "message": "Indexing failed. Please try again."})
+
+    return StreamingResponse(events(), media_type="application/x-ndjson", headers=NDJSON_HEADERS)
+
+
+def _line(event: dict) -> str:
+    return json.dumps(event, ensure_ascii=False) + "\n"
+
+
 @router.post("/api/documents", dependencies=[Depends(rate_limited)])
-def upload_document(request: Request, file: UploadFile = File(...)) -> dict:
+def upload_document(request: Request, file: UploadFile = File(...)) -> StreamingResponse:
     settings = _settings(request)
     name = _clean_filename(file.filename)
     try:
         if not name.lower().endswith(".pdf"):
             raise HTTPException(400, "Only PDF files are supported.")
-
         session = request.app.state.sessions.get_or_create(_session_id(request))
-        if len(session.documents) >= settings.max_docs_per_session:
-            raise HTTPException(
-                400,
-                f"You can add up to {settings.max_docs_per_session} PDFs. Clear documents to add more.",
-            )
-        if any(d.name == name for d in session.documents):
-            raise HTTPException(409, f"“{name}” is already added.")
-
+        _check_can_add(session, settings, name)
         data = file.file.read(settings.max_upload_bytes + 1)
     finally:
         # The upload is only ever held in memory or a temp file; drop it now.
@@ -107,16 +155,15 @@ def upload_document(request: Request, file: UploadFile = File(...)) -> dict:
         raise HTTPException(413, f"This file is larger than {settings.max_upload_mb} MB.")
     if not data:
         raise HTTPException(400, "This file is empty.")
+    return _index_response(request, session, name, data)
 
-    try:
-        info = index_pdf(session, request.app.state.embedder, settings, name, data)
-    except PDFError as exc:
-        raise HTTPException(422, str(exc)) from exc
-    finally:
-        del data
 
-    log.info("Indexed %d pages / %d chunks", info.pages, info.chunks)
-    return {"document": asdict(info), "documents": _documents(session)}
+@router.post("/api/documents/sample", dependencies=[Depends(rate_limited)])
+def add_sample_document(request: Request) -> StreamingResponse:
+    """Index the bundled demo PDF, so visitors can try the app without a file."""
+    session = request.app.state.sessions.get_or_create(_session_id(request))
+    _check_can_add(session, _settings(request), SAMPLE_NAME)
+    return _index_response(request, session, SAMPLE_NAME, SAMPLE_PDF.read_bytes())
 
 
 @router.delete("/api/documents")
@@ -146,13 +193,9 @@ def ask(body: AskBody, request: Request) -> StreamingResponse:
     def ndjson() -> Iterator[str]:
         try:
             for event in events:
-                yield json.dumps(event, ensure_ascii=False) + "\n"
+                yield _line(event)
         except Exception:
             log.exception("Answer failed")
-            yield json.dumps({"type": "error", "message": "Something went wrong. Please try again."}) + "\n"
+            yield _line({"type": "error", "message": "Something went wrong. Please try again."})
 
-    return StreamingResponse(
-        ndjson(),
-        media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    return StreamingResponse(ndjson(), media_type="application/x-ndjson", headers=NDJSON_HEADERS)

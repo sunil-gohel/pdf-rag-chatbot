@@ -179,7 +179,55 @@ button:disabled { cursor: not-allowed; }
   color: var(--danger);
   font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
 }
-.doc-text { display: flex; flex-direction: column; min-width: 0; }
+.doc-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.doc.is-pending, .doc.is-error { align-items: flex-start; }
+.doc.is-pending .doc-icon, .doc.is-error .doc-icon { margin-top: 2px; }
+
+/* Upload progress: Uploading → Reading pages → Indexing → Ready */
+.progress-steps {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex; flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.progress-steps li { display: inline-flex; align-items: center; gap: 5px; opacity: 0.6; }
+.progress-steps li.is-current, .progress-steps li.is-done, .progress-steps li.is-failed { opacity: 1; }
+.progress-steps li.is-current { color: var(--text); font-weight: 500; }
+.progress-steps i {
+  position: relative;
+  flex: none;
+  width: 12px; height: 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 50%;
+}
+.progress-steps .is-current i {
+  border-color: var(--accent);
+  border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+.progress-steps .is-done i { background: var(--accent); border-color: var(--accent); }
+.progress-steps .is-done i::after {
+  content: "";
+  position: absolute; left: 3px; top: 1px;
+  width: 3px; height: 6px;
+  border: solid var(--accent-text);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.progress-steps li.is-failed { color: var(--danger); font-weight: 500; }
+.progress-steps .is-failed i { background: var(--danger); border-color: var(--danger); }
+.progress-steps .is-failed i::before, .progress-steps .is-failed i::after {
+  content: "";
+  position: absolute; left: 50%; top: 50%;
+  width: 7px; height: 1.5px;
+  background: var(--surface);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.progress-steps .is-failed i::after { transform: translate(-50%, -50%) rotate(-45deg); }
 .doc-name { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-meta { font-size: 12px; color: var(--muted); }
 
@@ -223,6 +271,20 @@ button:disabled { cursor: not-allowed; }
 
 .empty { flex: 1; display: grid; place-items: center; }
 .empty-card { max-width: 420px; }
+
+.sample-cta { margin-top: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.btn-primary {
+  min-height: 44px;
+  padding: 10px 18px;
+  border: 0; border-radius: 12px;
+  background: var(--accent); color: var(--accent-text);
+  font-weight: 600;
+  transition: opacity 0.15s, transform 0.1s;
+}
+.btn-primary:hover:not(:disabled) { opacity: 0.92; }
+.btn-primary:active:not(:disabled) { transform: scale(0.98); }
+.btn-primary:disabled { opacity: 0.6; }
+.sample-note { margin: 0; font-size: 13px; color: var(--muted); }
 .empty-card h2 { font-size: 22px; font-weight: 650; margin-bottom: 16px; }
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; color: var(--muted); }
 .steps li { display: flex; gap: 12px; align-items: baseline; }
@@ -319,8 +381,40 @@ button.cite:focus-visible {
 
 /* ---------- Sources ---------- */
 
-.sources { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
-.sources-title { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.answer-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 12px;
+}
+.sources-toggle {
+  display: inline-flex; align-items: center; gap: 4px;
+  min-height: 32px;
+  padding: 4px 8px 4px 10px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em;
+}
+.sources-toggle:hover { color: var(--text); border-color: var(--muted); }
+.sources-toggle .chevron { transition: transform 0.2s; }
+.sources-toggle[aria-expanded="true"] .chevron { transform: rotate(180deg); }
+
+.copy-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  min-width: 32px; height: 32px;
+  padding: 0 8px;
+  border: 0; border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+}
+.copy-btn:hover { background: var(--surface-2); color: var(--text); }
+.copy-btn .icon-check { display: none; }
+.copy-btn.is-copied { color: var(--accent); }
+.copy-btn.is-copied .icon-copy { display: none; }
+.copy-btn.is-copied .icon-check { display: inline; }
+.copy-feedback { font-size: 12px; font-weight: 600; }
+.copy-feedback:empty { display: none; }
+
+.sources { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
 
 .source {
   display: grid;
@@ -339,6 +433,27 @@ button.cite:focus-visible {
 .source-excerpt { font-size: 13px; color: var(--muted); line-height: 1.45; }
 
 /* ---------- Composer ---------- */
+
+/* Suggested questions, above the composer until the first question. */
+.suggestions {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  width: min(760px, calc(100% - 32px));
+  margin: 0 auto 10px;
+}
+.chip {
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid var(--border); border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.3;
+  text-align: left;
+  transition: border-color 0.15s, color 0.15s, background-color 0.15s;
+}
+.chip:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.chip:disabled { opacity: 0.5; }
+.chip-short { display: none; }
 
 .composer {
   display: flex; align-items: flex-end; gap: 8px;
@@ -419,9 +534,19 @@ button.cite:focus-visible {
   .messages { padding-top: 20px; }
   .empty-card h2 { font-size: 19px; }
   .composer { width: calc(100% - 20px); margin-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .suggestions { width: calc(100% - 20px); gap: 6px; margin-bottom: 8px; }
+  .sample-cta { margin-top: 20px; }
   .composer textarea { font-size: 16px; } /* stops iOS zooming into the field */
 }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+
+/* Narrow phones: short chip labels keep the three suggestions within two lines.
+   The full question is still what gets sent and what screen readers hear. */
+@media (max-width: 400px) {
+  .chip { padding: 7px 11px; }
+  .chip-long { display: none; }
+  .chip-short { display: inline; }
 }

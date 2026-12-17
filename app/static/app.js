@@ -21,6 +21,11 @@ const els = {
   question: $("#question"),
   sendBtn: $("#send-btn"),
   tplDoc: $("#tpl-doc"),
+  tplSteps: $("#tpl-steps"),
+  sampleCta: $("#sample-cta"),
+  sampleBtn: $("#sample-btn"),
+  suggestions: $("#suggestions"),
+  srStatus: $("#sr-status"),
 };
 
 const state = {
@@ -28,7 +33,9 @@ const state = {
   limits: { max_upload_mb: 10, max_pages: 100, max_documents: 5, session_ttl_minutes: 30 },
   llmConfigured: true,
   uploading: 0,
+  uploadLabel: "",
   asking: false,
+  askedOnce: false, // suggested questions hide after the first question
 };
 
 // Same breakpoints as styles.css.
@@ -43,6 +50,12 @@ function escapeHtml(text) {
 
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
+}
+
+// Tell screen reader users about changes that happen without focus moving.
+function announce(text) {
+  els.srStatus.textContent = "";
+  requestAnimationFrame(() => { els.srStatus.textContent = text; });
 }
 
 function showBanner(text) {
@@ -96,7 +109,7 @@ function renderPanelSummary() {
   const summary = els.panelSummary;
   summary.textContent = "";
   if (state.uploading) {
-    summary.textContent = "Indexing PDF…";
+    summary.textContent = state.uploadLabel || "Adding PDF…";
   } else if (!documents.length) {
     summary.textContent = "Add a PDF";
   } else {
@@ -127,7 +140,18 @@ function renderDocuments() {
   els.clearBtn.hidden = documents.length === 0;
   els.dropzone.classList.toggle("is-disabled", documents.length >= limits.max_documents);
   renderPanelSummary();
+  renderStartHelpers();
   updateComposer();
+}
+
+// Empty-state sample button and suggested questions.
+function renderStartHelpers() {
+  const hasDocs = state.documents.length > 0;
+  els.sampleCta.hidden = hasDocs;
+  els.sampleBtn.disabled = state.uploading > 0;
+  els.sampleBtn.textContent = state.uploading > 0 ? "Adding PDF…" : "Try with a sample PDF";
+  els.suggestions.hidden = !(hasDocs && state.llmConfigured && !state.askedOnce && !state.uploading);
+  for (const chip of els.suggestions.querySelectorAll(".chip")) chip.disabled = state.asking;
 }
 
 function renderLimits() {
@@ -138,20 +162,161 @@ function renderLimits() {
     `Files are only used in this browser session. Each file is deleted right after indexing, and your session is cleared after ${limits.session_ttl_minutes} minutes of inactivity.`;
 }
 
-function addPendingRow(name) {
+// ---------- Upload progress ----------
+// Uploading (real bytes sent) → Reading pages (server parses the PDF) →
+// Indexing (real chunk count streamed by the server) → Ready.
+
+const STEP_ORDER = ["upload", "read", "index", "ready"];
+const STEP_LABELS = { upload: "Uploading", read: "Reading pages", index: "Indexing", ready: "Ready" };
+
+function addPendingRow(name, { withUpload = true } = {}) {
   const li = els.tplDoc.content.firstElementChild.cloneNode(true);
   li.classList.add("is-pending");
   li.querySelector(".doc-name").textContent = name;
-  li.querySelector(".doc-meta").textContent = "Reading and indexing…";
+  li.querySelector(".doc-name").title = name;
+  const steps = els.tplSteps.content.firstElementChild.cloneNode(true);
+  if (!withUpload) steps.querySelector('[data-step="upload"]').remove();
+  li.querySelector(".doc-name").after(steps);
+  li.querySelector(".doc-meta").hidden = true;
   els.docList.prepend(li);
   return li;
 }
 
-function markRowFailed(li, message) {
-  li.classList.remove("is-pending");
-  li.classList.add("is-error");
-  li.querySelector(".doc-meta").textContent = message;
-  setTimeout(() => li.remove(), 9000);
+function setStep(row, step, detail = "") {
+  const changed = row.dataset.step !== step;
+  row.dataset.step = step;
+  const current = STEP_ORDER.indexOf(step);
+  for (const item of row.querySelectorAll(".progress-steps li")) {
+    const i = STEP_ORDER.indexOf(item.dataset.step);
+    const isCurrent = i === current;
+    item.classList.toggle("is-done", i < current || (step === "ready" && isCurrent));
+    item.classList.toggle("is-current", isCurrent && step !== "ready");
+    item.classList.remove("is-failed");
+    item.querySelector("span").textContent = STEP_LABELS[item.dataset.step] + (isCurrent && detail ? ` ${detail}` : "");
+    if (isCurrent) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
+  }
+  state.uploadLabel = step === "ready" ? "Ready" : `${STEP_LABELS[step]}${detail ? ` ${detail}` : ""}…`;
+  renderPanelSummary();
+  if (changed) announce(`${row.querySelector(".doc-name").textContent}: ${STEP_LABELS[step]}`);
+}
+
+function failRow(row, message) {
+  const step = row.dataset.step || "upload";
+  const failed = row.querySelector(`.progress-steps li[data-step="${step}"]`)
+    || row.querySelector(".progress-steps li");
+  failed?.classList.remove("is-current", "is-done");
+  failed?.classList.add("is-failed");
+  failed?.removeAttribute("aria-current");
+  row.classList.remove("is-pending");
+  row.classList.add("is-error");
+  const meta = row.querySelector(".doc-meta");
+  meta.hidden = false;
+  meta.textContent = message;
+  const stepName = failed ? STEP_LABELS[failed.dataset.step] : "Upload";
+  announce(`${row.querySelector(".doc-name").textContent} failed at ${stepName}: ${message}`);
+  setTimeout(() => row.remove(), 12000);
+}
+
+function xhrErrorMessage(xhr) {
+  if (xhr.status === 502 || xhr.status === 503) return "The server is starting up. Please try again in a few seconds.";
+  try {
+    const body = JSON.parse(xhr.responseText);
+    if (typeof body.detail === "string") return body.detail;
+  } catch { /* not JSON */ }
+  return "Something went wrong. Please try again.";
+}
+
+// POST a file (or nothing, for the sample) and follow the server's NDJSON progress.
+// Resolves true once the document is indexed, false if any step failed.
+function sendToIndex(url, formData, row) {
+  return new Promise((resolve) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    let seen = 0;
+    let buffer = "";
+    let finished = false;
+    const finish = (ok) => { if (!finished) { finished = true; resolve(ok); } };
+
+    const handle = (event) => {
+      if (event.type === "stage" || event.type === "progress") {
+        setStep(row, "index", `${event.done}/${event.total}`);
+      } else if (event.type === "done") {
+        state.documents = event.documents;
+        setStep(row, "ready");
+        finish(true);
+      } else if (event.type === "error") {
+        failRow(row, event.message);
+        finish(false);
+      }
+    };
+    const readStream = () => {
+      buffer += xhr.responseText.slice(seen);
+      seen = xhr.responseText.length;
+      let nl;
+      while ((nl = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, nl).trim();
+        buffer = buffer.slice(nl + 1);
+        if (line) { try { handle(JSON.parse(line)); } catch { /* ignore a bad line */ } }
+      }
+    };
+
+    if (formData) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) setStep(row, "upload", `${Math.round((e.loaded / e.total) * 100)}%`);
+      };
+      xhr.upload.onload = () => setStep(row, "read");
+    }
+    xhr.onprogress = () => { if (xhr.status === 200) readStream(); };
+    xhr.onload = () => {
+      if (xhr.status === 200) {
+        readStream();
+        if (!finished) { failRow(row, "Indexing stopped before it finished. Please try again."); finish(false); }
+        return;
+      }
+      // Refused before indexing began: unreadable PDFs fail while reading pages;
+      // size, duplicate, limit and rate-limit checks happen on the upload itself.
+      if (xhr.status === 422) row.dataset.step = "read";
+      else if (formData && xhr.status < 500) row.dataset.step = "upload";
+      failRow(row, xhrErrorMessage(xhr));
+      finish(false);
+    };
+    xhr.onerror = () => {
+      failRow(row, formData ? "Upload failed. Check your connection and try again." : "Couldn't reach the server. Please try again.");
+      finish(false);
+    };
+    xhr.send(formData);
+  });
+}
+
+async function indexOne(row, url, formData) {
+  state.uploading++;
+  renderStartHelpers();
+  updateComposer();
+  try {
+    const ok = await sendToIndex(url, formData, row);
+    if (ok) {
+      await new Promise((r) => setTimeout(r, 600)); // let "Ready" show for a moment
+      row.remove();
+      renderDocuments();
+    }
+    return ok;
+  } finally {
+    state.uploading--;
+    state.uploadLabel = "";
+    renderPanelSummary();
+    renderStartHelpers();
+    updateComposer();
+  }
+}
+
+// On mobile, give the screen back to the chat once everything went in.
+// If something failed, stay open so the error stays visible.
+function foldPanelAfterUpload(allOk) {
+  if (allOk && state.documents.length && mobileQuery.matches) {
+    setPanelOpen(false);
+    renderPanelSummary();
+  }
 }
 
 function checkFile(file) {
@@ -164,52 +329,32 @@ function checkFile(file) {
 }
 
 async function uploadFiles(fileList) {
-  let failed = false;
-  const fail = (row, message) => { failed = true; markRowFailed(row, message); };
-
+  let allOk = true;
   // One at a time: keeps server memory low and errors easy to read.
   for (const file of Array.from(fileList)) {
     const row = addPendingRow(file.name);
-    if (state.documents.length >= state.limits.max_documents) {
-      fail(row, `You can add up to ${state.limits.max_documents} PDFs. Clear documents to add more.`);
-      continue;
-    }
-    const problem = checkFile(file);
-    if (problem) { fail(row, problem); continue; }
+    const problem = state.documents.length >= state.limits.max_documents
+      ? `You can add up to ${state.limits.max_documents} PDFs. Clear documents to add more.`
+      : checkFile(file);
+    if (problem) { allOk = false; failRow(row, problem); continue; }
 
-    state.uploading++;
-    renderPanelSummary();
-    updateComposer();
-    const slowHint = setTimeout(() => {
-      if (row.isConnected) {
-        row.querySelector(".doc-meta").textContent = "Still indexing… big PDFs take a while on the free server.";
-      }
-    }, 8000);
-    try {
-      const body = new FormData();
-      body.append("file", file);
-      const res = await fetch("/api/documents", { method: "POST", body });
-      if (!res.ok) { fail(row, await errorMessage(res)); continue; }
-      const data = await res.json();
-      row.remove();
-      state.documents = data.documents;
-      renderDocuments();
-    } catch {
-      fail(row, "Upload failed. Check your connection and try again.");
-    } finally {
-      clearTimeout(slowHint);
-      state.uploading--;
-      renderPanelSummary();
-      updateComposer();
-    }
+    setStep(row, "upload", "0%");
+    const body = new FormData();
+    body.append("file", file);
+    allOk = (await indexOne(row, "/api/documents", body)) && allOk;
   }
+  foldPanelAfterUpload(allOk);
+}
 
-  // On mobile, give the screen back to the chat once everything went in.
-  // If something failed, stay open so the error stays visible.
-  if (!failed && state.documents.length && mobileQuery.matches) {
-    setPanelOpen(false);
-    renderPanelSummary();
-  }
+async function addSamplePdf() {
+  if (state.uploading) return;
+  setPanelOpen(true); // show the progress, also on mobile
+  renderPanelSummary();
+  const row = addPendingRow("sample-handbook.pdf", { withUpload: false });
+  setStep(row, "read");
+  const ok = await indexOne(row, "/api/documents/sample", null);
+  foldPanelAfterUpload(ok);
+  if (ok) announce("Sample PDF ready. Ask a question or pick a suggestion.");
 }
 
 let clearArmed = null;
@@ -224,6 +369,7 @@ async function onClearClick() {
   const res = await fetch("/api/documents", { method: "DELETE" });
   if (res.ok) {
     state.documents = [];
+    state.askedOnce = false;
     setPanelOpen(true);
     renderDocuments();
     els.messages.querySelectorAll(".msg").forEach((m) => m.remove());
@@ -316,10 +462,37 @@ function scrollToBottom() {
   els.messages.scrollTop = els.messages.scrollHeight;
 }
 
-function renderSources(container, sources) {
+const CHEVRON = '<svg class="chevron" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const COPY_ICON = '<svg class="icon-copy" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="8.75" y="8.75" width="11.5" height="11.5" rx="2.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M15.25 8.75V5A1.25 1.25 0 0 0 14 3.75H5A1.25 1.25 0 0 0 3.75 5v9A1.25 1.25 0 0 0 5 15.25h3.75" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
+const CHECK_ICON = '<svg class="icon-check" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+let sourcesSeq = 0;
+
+// Under each finished answer: "N sources" toggle (closed on mobile, open on desktop) + Copy.
+function renderAnswerFooter(msg, sources, getText) {
+  const id = `sources-${++sourcesSeq}`;
+  const bar = document.createElement("div");
+  bar.className = "answer-actions";
+
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "sources-toggle";
+  toggle.setAttribute("aria-controls", id);
+  toggle.innerHTML = `<span>${plural(sources.length, "source")}</span>${CHEVRON}`;
+
+  const copy = document.createElement("button");
+  copy.type = "button";
+  copy.className = "copy-btn";
+  copy.setAttribute("aria-label", "Copy answer");
+  copy.title = "Copy answer";
+  copy.innerHTML = `${COPY_ICON}${CHECK_ICON}<span class="copy-feedback" aria-hidden="true"></span>`;
+  copy.addEventListener("click", () => copyAnswer(copy, getText(), sources));
+
+  bar.append(toggle, copy);
+
   const box = document.createElement("div");
   box.className = "sources";
-  box.innerHTML = `<div class="sources-title">Sources</div>`;
+  box.id = id;
   for (const s of sources) {
     const card = document.createElement("div");
     card.className = "source";
@@ -330,15 +503,76 @@ function renderSources(container, sources) {
       <div class="source-excerpt">${escapeHtml(s.excerpt)}</div>`;
     box.appendChild(card);
   }
-  container.appendChild(box);
+  msg.append(bar, box);
+  toggle.addEventListener("click", () => setSourcesOpen(msg, toggle.getAttribute("aria-expanded") !== "true"));
+  setSourcesOpen(msg, !mobileQuery.matches);
+}
+
+function setSourcesOpen(msg, open) {
+  const toggle = msg.querySelector(".sources-toggle");
+  const box = msg.querySelector(".sources");
+  if (!toggle || !box) return;
+  toggle.setAttribute("aria-expanded", String(open));
+  box.hidden = !open;
 }
 
 function highlightSource(msg, n) {
+  setSourcesOpen(msg, true);
   const card = msg.querySelector(`.source[data-n="${n}"]`);
   if (!card) return;
   card.scrollIntoView({ behavior: "smooth", block: "nearest" });
   card.classList.add("is-highlight");
   setTimeout(() => card.classList.remove("is-highlight"), 1600);
+}
+
+// ---------- Copy answer ----------
+
+// Plain text: markdown marks removed, [n] citations kept, sources listed so [n] still means something.
+function answerAsText(markdown, sources) {
+  const body = markdown
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,4}\s+/gm, "")
+    .trim();
+  const refs = sources.map((s) => `[${s.n}] ${s.doc}, page ${s.page}`).join("\n");
+  return refs ? `${body}\n\nSources:\n${refs}` : body;
+}
+
+async function writeClipboard(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  // Fallback for older browsers / non-HTTPS.
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+  document.body.appendChild(area);
+  area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  if (!ok) throw new Error("copy failed");
+}
+
+async function copyAnswer(button, markdown, sources) {
+  const feedback = button.querySelector(".copy-feedback");
+  let ok = true;
+  try {
+    await writeClipboard(answerAsText(markdown, sources));
+  } catch {
+    ok = false;
+  }
+  button.classList.toggle("is-copied", ok);
+  feedback.textContent = ok ? "Copied" : "Couldn't copy";
+  button.setAttribute("aria-label", ok ? "Copied" : "Copy answer");
+  announce(ok ? "Answer copied" : "Couldn't copy the answer");
+  clearTimeout(button._reset);
+  button._reset = setTimeout(() => {
+    button.classList.remove("is-copied");
+    feedback.textContent = "";
+    button.setAttribute("aria-label", "Copy answer");
+  }, 1800);
 }
 
 function showNotice(msg, text, isError = false) {
@@ -351,6 +585,8 @@ function showNotice(msg, text, isError = false) {
 
 async function ask(question) {
   state.asking = true;
+  state.askedOnce = true;
+  renderStartHelpers();
   updateComposer();
 
   const userMsg = addMessage("user");
@@ -377,7 +613,7 @@ async function ask(question) {
       text += event.text;
       if (!frame) frame = requestAnimationFrame(paint);
     } else if (event.type === "sources") {
-      renderSources(botMsg, event.sources);
+      renderAnswerFooter(botMsg, event.sources, () => text);
     } else if (event.type === "no_answer") {
       showNotice(botMsg, event.message);
     } else if (event.type === "error") {
@@ -422,6 +658,7 @@ async function ask(question) {
     if (frame) { cancelAnimationFrame(frame); paint(); }
     if (answerEl) answerEl.classList.remove("is-streaming");
     state.asking = false;
+    renderStartHelpers();
     updateComposer();
     scrollToBottom();
     els.question.focus();
@@ -450,6 +687,13 @@ window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
 els.clearBtn.addEventListener("click", onClearClick);
+els.sampleBtn.addEventListener("click", addSamplePdf);
+
+els.suggestions.addEventListener("click", (e) => {
+  const chip = e.target.closest(".chip");
+  if (!chip || state.asking || els.question.disabled) return;
+  ask(chip.dataset.question);
+});
 
 els.panelToggle.addEventListener("click", () => {
   setPanelOpen(!els.panel.classList.contains("is-open"));
