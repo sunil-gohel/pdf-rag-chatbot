@@ -16,6 +16,10 @@
     next: $("#preview-next"),
     pageLabel: $("#preview-page"),
     toolbar: $("#preview-toolbar"),
+    zoomOut: $("#preview-zoom-out"),
+    zoomIn: $("#preview-zoom-in"),
+    zoomFit: $("#preview-zoom-fit"),
+    zoomLabel: $("#preview-zoom"),
     head: $("#preview-head"),
     note: $("#preview-note"),
     body: $("#preview-body"),
@@ -46,6 +50,7 @@
     textLayer: null,
     seq: 0, // bumps on every page change; stale async work checks it and stops
     width: 0,
+    zoom: null, // relative to fit width; null = not chosen yet (picked when the page first shows)
   };
 
   // ---------- pdf.js (loaded on first use) ----------
@@ -93,6 +98,15 @@
     els.prev.disabled = !hasPages || view.page <= 1;
     els.next.disabled = !hasPages || view.page >= view.pages;
     els.pageLabel.textContent = hasPages ? `Page ${view.page} of ${view.pages}` : "";
+    updateZoomControls();
+  }
+
+  function updateZoomControls() {
+    const zoom = view.zoom ?? 1;
+    els.zoomLabel.textContent = Zoom.label(zoom);
+    els.zoomOut.disabled = zoom <= Zoom.MIN;
+    els.zoomIn.disabled = zoom >= Zoom.MAX;
+    els.zoomFit.disabled = zoom === 1;
   }
 
   function showMissing() {
@@ -119,6 +133,7 @@
     view.doc = request.doc;
     view.passages = request.passages || [];
     view.page = request.page;
+    view.zoom = null; // each chip tap starts at a readable default
     els.title.textContent = request.doc;
     els.title.title = request.doc;
     if (!dialog.open) dialog.showModal();
@@ -152,9 +167,14 @@
     }
   }
 
-  async function showPage(number) {
+  // Draw page `number`. `scroll` says where to look afterwards:
+  //   "passage" - centre the highlighted passage (or the top if there is none)
+  //   "keep"    - keep the same spot in view (zooming, resizing)
+  async function showPage(number, { scroll = "passage" } = {}) {
     const seq = ++view.seq;
     stopRendering();
+    // Where the reader is looking, as a fraction of the page, to keep it after a zoom.
+    const focus = scroll === "keep" ? viewCenter() : null;
     view.page = number;
     els.pageLabel.textContent = `Page ${number} of ${view.pages}`;
     els.toolbar.hidden = false;
@@ -163,21 +183,32 @@
 
     const pdfjs = await loadPdfjs();
     const page = await view.pdf.getPage(number);
+    const textContent = await page.getTextContent();
     if (seq !== view.seq) return;
 
-    // Fit the page to the panel's width.
-    const padding = 24;
-    const width = Math.max(200, els.body.clientWidth - padding);
+    // Fit width = the page as wide as the panel's inside; zoom multiplies that.
+    const style = getComputedStyle(els.body);
+    const inner = els.body.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     view.width = els.body.clientWidth;
-    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
+    const fitScale = Math.max(200, inner) / page.getViewport({ scale: 1 }).width;
+    if (view.zoom === null) {
+      // On a phone, fit width makes body text tiny: start zoomed in until it's ~14px.
+      view.zoom = mobileQuery.matches
+        ? Zoom.readableZoom(Zoom.bodyFontHeight(textContent.items), fitScale)
+        : 1;
+    }
+    updateZoomControls();
+    const viewport = page.getViewport({ scale: fitScale * view.zoom });
+    const cssWidth = Math.floor(viewport.width);
+    const cssHeight = Math.floor(viewport.height);
+    const ratio = Zoom.canvasRatio(cssWidth, cssHeight, window.devicePixelRatio, MAX_PIXEL_RATIO);
 
     // Draw into a new canvas, then swap it in, so the old page stays until the new one is ready.
     const canvas = document.createElement("canvas");
     canvas.width = Math.floor(viewport.width * ratio);
     canvas.height = Math.floor(viewport.height * ratio);
-    canvas.style.width = `${Math.floor(viewport.width)}px`;
-    canvas.style.height = `${Math.floor(viewport.height)}px`;
+    canvas.style.width = `${cssWidth}px`;
+    canvas.style.height = `${cssHeight}px`;
     canvas.setAttribute("aria-hidden", "true");
     const task = page.render({
       canvasContext: canvas.getContext("2d", { alpha: false }),
@@ -193,16 +224,18 @@
     }
     if (seq !== view.seq) return;
 
+    // The text layer (and so the highlight) is laid out at the same scale as the canvas.
     const textDiv = document.createElement("div");
     textDiv.className = "textLayer";
     textDiv.style.setProperty("--total-scale-factor", String(viewport.scale));
-    els.stage.style.width = canvas.style.width;
-    els.stage.style.height = canvas.style.height;
+    els.stage.style.width = `${cssWidth}px`;
+    els.stage.style.height = `${cssHeight}px`;
     els.stage.replaceChildren(canvas, textDiv);
     show("page");
-    els.body.scrollTop = 0;
+    if (focus) restoreCenter(focus);
+    else els.body.scrollTo({ top: 0, left: 0, behavior: "instant" });
 
-    const textLayer = new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: textDiv, viewport });
+    const textLayer = new pdfjs.TextLayer({ textContentSource: textContent, container: textDiv, viewport });
     view.textLayer = textLayer;
     try {
       await textLayer.render();
@@ -210,29 +243,70 @@
       return; // cancelled by a newer page
     }
     if (seq !== view.seq) return;
-    markPassages(textLayer);
+    const marks = markPassages(textLayer);
+    if (!focus && marks.length) centerOn(marks);
   }
 
   function markPassages(textLayer) {
     const texts = view.passages.filter((p) => p.page === view.page && p.text).map((p) => p.text);
-    if (!texts.length) { els.note.hidden = true; return; }
+    if (!texts.length) { els.note.hidden = true; return []; }
     const items = textLayer.textContentItemsStr;
     const { ranges } = Highlight.findPassages(items, texts);
     const marks = Highlight.markRanges(textLayer.textDivs, items, ranges);
     els.note.hidden = marks.length > 0;
-    if (marks.length) {
-      // Bring the passage into view, a little below the top.
-      const bodyTop = els.body.getBoundingClientRect().top;
-      const top = marks[0].getBoundingClientRect().top - bodyTop + els.body.scrollTop - 48;
-      els.body.scrollTo({ top: Math.max(0, top), behavior: "instant" });
-    }
+    return marks;
   }
 
-  function go(delta) {
+  // Scroll so the passage sits in the middle of the panel (its start, if it's taller).
+  function centerOn(marks) {
+    const body = els.body.getBoundingClientRect();
+    const rects = marks.map((m) => m.getBoundingClientRect()).filter((r) => r.width || r.height);
+    if (!rects.length) return;
+    const top = Math.min(...rects.map((r) => r.top));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    const left = Math.min(...rects.map((r) => r.left));
+    const right = Math.max(...rects.map((r) => r.right));
+    const toY = (y) => y - body.top + els.body.scrollTop;
+    const toX = (x) => x - body.left + els.body.scrollLeft;
+    const y = bottom - top < els.body.clientHeight - 32
+      ? (toY(top) + toY(bottom)) / 2 - els.body.clientHeight / 2
+      : toY(top) - 16;
+    const x = right - left < els.body.clientWidth - 32
+      ? (toX(left) + toX(right)) / 2 - els.body.clientWidth / 2
+      : toX(left) - 12;
+    els.body.scrollTo({ top: Math.max(0, y), left: Math.max(0, x), behavior: "instant" });
+  }
+
+  function viewCenter() {
+    const w = els.stage.offsetWidth;
+    const h = els.stage.offsetHeight;
+    if (els.stage.hidden || !w || !h) return null;
+    return {
+      x: (els.body.scrollLeft + els.body.clientWidth / 2 - els.stage.offsetLeft) / w,
+      y: (els.body.scrollTop + els.body.clientHeight / 2 - els.stage.offsetTop) / h,
+    };
+  }
+
+  function restoreCenter({ x, y }) {
+    const left = els.stage.offsetLeft + x * els.stage.offsetWidth - els.body.clientWidth / 2;
+    const top = els.stage.offsetTop + y * els.stage.offsetHeight - els.body.clientHeight / 2;
+    els.body.scrollTo({ top: Math.max(0, top), left: Math.max(0, left), behavior: "instant" });
+  }
+
+  function setZoom(zoom) {
+    if (!view.pdf || !dialog.open || els.stage.hidden) return;
+    const next = Zoom.clamp(zoom);
+    if (next === view.zoom) return;
+    view.zoom = next;
+    updateZoomControls();
+    showPage(view.page, { scroll: "keep" }).catch((err) => { console.error(err); show("error", "This page couldn't be shown."); });
+  }
+
+  function go(delta, options) {
     if (!view.pdf || !dialog.open) return;
     const target = view.page + delta;
     if (target < 1 || target > view.pages) return;
-    showPage(target).catch((err) => { console.error(err); show("error", "This page couldn't be shown."); });
+    showPage(target, options).catch((err) => { console.error(err); show("error", "This page couldn't be shown."); });
   }
 
   function close() {
@@ -244,11 +318,17 @@
   els.close.addEventListener("click", close);
   els.prev.addEventListener("click", () => go(-1));
   els.next.addEventListener("click", () => go(1));
+  els.zoomOut.addEventListener("click", () => setZoom(Zoom.step(view.zoom ?? 1, -1)));
+  els.zoomIn.addEventListener("click", () => setZoom(Zoom.step(view.zoom ?? 1, 1)));
+  els.zoomFit.addEventListener("click", () => setZoom(1));
 
   dialog.addEventListener("keydown", (e) => {
     if (e.target === els.input || e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === "ArrowLeft" || e.key === "PageUp") { e.preventDefault(); go(-1); }
     if (e.key === "ArrowRight" || e.key === "PageDown") { e.preventDefault(); go(1); }
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); setZoom(Zoom.step(view.zoom ?? 1, 1)); }
+    if (e.key === "-" || e.key === "_") { e.preventDefault(); setZoom(Zoom.step(view.zoom ?? 1, -1)); }
+    if (e.key === "0") { e.preventDefault(); setZoom(1); }
   });
 
   // A click on the dimmed backdrop lands on the <dialog> itself.
@@ -306,7 +386,7 @@
     if (!dialog.open || !view.pdf || els.stage.hidden) return;
     if (Math.abs(els.body.clientWidth - view.width) < 16) return;
     clearTimeout(resizeTimer);
-    resizeTimer = setTimeout(() => go(0), 150);
+    resizeTimer = setTimeout(() => go(0, { scroll: "keep" }), 150);
   }).observe(els.body);
 
   window.Preview = {

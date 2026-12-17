@@ -574,13 +574,19 @@ button:disabled { cursor: not-allowed; }
   font-size: 15px; font-weight: 600;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.preview-toolbar { display: flex; align-items: center; justify-content: center; gap: 8px; }
-.preview-page {
-  min-width: 9.5em;
+.preview-toolbar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 2px 12px;
+}
+.preview-group { display: flex; align-items: center; gap: 2px; }
+.preview-page, .preview-zoom {
   text-align: center;
   font-size: 13px; color: var(--muted);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
+.preview-page { min-width: 7.6em; }
+.preview-zoom { min-width: 3.4em; }
 .icon-btn {
   display: inline-grid; place-items: center;
   flex: none;
@@ -710,7 +716,10 @@ button:disabled { cursor: not-allowed; }
     border-top: 1px solid var(--border);
     border-radius: 16px 16px 0 0;
   }
-  .preview-head { padding: 6px 8px 8px 14px; touch-action: none; }
+  /* Vertical drags here close the sheet; pinch-zoom still works. */
+  .preview-head { padding: 6px 8px 8px 14px; touch-action: pinch-zoom; }
+  /* Narrow phones: the two groups stack, each centred. */
+  .preview-toolbar { justify-content: space-around; }
   .preview-handle {
     display: block;
     align-self: center;

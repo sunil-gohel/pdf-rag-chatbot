@@ -14,6 +14,7 @@
   <meta name="pdfjs-worker" data-src="/static/vendor/pdfjs/pdf.worker.min.mjs">
   <script src="/static/citations.js" defer></script>
   <script src="/static/highlight.js" defer></script>
+  <script src="/static/zoom.js" defer></script>
   <script src="/static/preview.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -112,13 +113,27 @@
           </button>
         </div>
         <div id="preview-toolbar" class="preview-toolbar" hidden>
-          <button id="preview-prev" class="icon-btn" type="button" aria-label="Previous page" disabled>
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
-          <span id="preview-page" class="preview-page" aria-live="polite"></span>
-          <button id="preview-next" class="icon-btn" type="button" aria-label="Next page" disabled>
-            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          </button>
+          <div class="preview-group" role="group" aria-label="Pages">
+            <button id="preview-prev" class="icon-btn" type="button" aria-label="Previous page" disabled>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m15 6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <span id="preview-page" class="preview-page" aria-live="polite"></span>
+            <button id="preview-next" class="icon-btn" type="button" aria-label="Next page" disabled>
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="m9 6 6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
+          <div class="preview-group" role="group" aria-label="Zoom">
+            <button id="preview-zoom-out" class="icon-btn" type="button" aria-label="Zoom out" title="Zoom out (−)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <span id="preview-zoom" class="preview-zoom" aria-live="polite" aria-atomic="true">100%</span>
+            <button id="preview-zoom-in" class="icon-btn" type="button" aria-label="Zoom in" title="Zoom in (+)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 6v12M6 12h12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <button id="preview-zoom-fit" class="icon-btn" type="button" aria-label="Fit width" title="Fit width (0)">
+              <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 5v14M20 5v14M8 12h8M8 12l2.5-2.5M8 12l2.5 2.5M16 12l-2.5-2.5M16 12l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+          </div>
         </div>
         <p id="preview-note" class="preview-note" role="status" hidden>Couldn't mark the exact passage</p>
       </div>

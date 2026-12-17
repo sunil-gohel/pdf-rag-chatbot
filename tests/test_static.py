@@ -16,6 +16,7 @@ ASSETS = [
     "app.js",
     "citations.js",
     "highlight.js",
+    "zoom.js",
     "preview.js",
     "favicon.svg",
     # Loaded later from JavaScript, via <meta data-src="…">.
