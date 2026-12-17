@@ -16,6 +16,8 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from .assets import NO_CACHE, file_versions, render_index, static_cache_control
 from .config import Settings, load_settings
@@ -33,6 +35,24 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 log = logging.getLogger(__name__)
 
 _NOT_PASSED = object()
+
+
+class StaticGZip:
+    """Gzip only /static/ files (the JS, CSS and the PDF viewer library).
+
+    API responses are left alone on purpose: compressing the NDJSON answer
+    stream can make it arrive in bursts instead of word by word.
+    """
+
+    def __init__(self, app: ASGIApp, minimum_size: int = 1024) -> None:
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith("/static/"):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
 
 
 def create_app(
@@ -130,6 +150,7 @@ def create_app(
 
     app.include_router(router)
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+    app.add_middleware(StaticGZip)
 
     @app.get("/", include_in_schema=False)
     def index() -> HTMLResponse:

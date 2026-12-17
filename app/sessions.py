@@ -22,6 +22,7 @@ class DocumentInfo:
     name: str
     pages: int
     chunks: int
+    is_sample: bool = False  # the bundled demo PDF; the browser can fetch it again for previews
 
 
 @dataclass

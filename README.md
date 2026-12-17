@@ -28,10 +28,11 @@ above with the lines below.
 - **Real upload progress**: Uploading (bytes sent) → Reading pages → Indexing (chunks embedded so far, streamed by the server) → Ready. If something fails, the step that failed is marked with the reason.
 - **Suggested questions** once a PDF is ready: "What is this document about?", "List the key points", "What are the important dates or numbers?".
 - **Ask questions** in plain language and get a **streaming answer**.
-- **Page citations inline**: every fact carries a small label with the page it came from, like `p.4`. With more than one PDF the label names the file too (`sample.pdf · p.4`, long names shortened). Citations side by side merge into one label (`p.2, p.3`), and screen readers hear "Source: sample.pdf, page 4".
+- **Page citations inline**: every fact carries a small label with the page it came from, like `p.4`. With more than one PDF the label names the file too (`sample.pdf · p.4`, long names shortened). Citations side by side merge into one label (`p.2, p.3`).
+- **PDF preview on citation tap**: tapping a citation opens that page of the PDF, with the passage the answer came from highlighted. It opens as a side panel on desktop and a bottom sheet on mobile (swipe down, Esc or tap outside to close), with Prev/Next and ←/→ to move between pages. Screen readers hear "Open sample.pdf, page 4", and focus goes back to the citation on close.
 - **Copy an answer** with one click. Citations are copied as `(p.4)`.
 - **Refuses honestly**: if nothing in your PDFs is relevant, or the model finds no answer in the excerpts, you get "I couldn't find this in your documents" instead of general knowledge.
-- **Private per browser session**: each browser gets its own index. Clearing documents only affects your session, and idle sessions are deleted after 30 minutes. The uploaded file is deleted right after indexing; only the session's index stays, in memory.
+- **Private per browser session**: each browser gets its own index. Clearing documents only affects your session, and idle sessions are deleted after 30 minutes. The uploaded file is deleted from the server right after indexing; only the session's index stays, in memory. Page previews are drawn in your browser from your own copy.
 - **Clear messages** for scanned (image-only) PDFs, files that are too big or too long, rate limits, AI service errors and a sleeping free-tier server.
 - **Responsive UI** for desktop and mobile, light and dark mode.
 
@@ -80,6 +81,7 @@ flowchart LR
 | Vector search | `faiss-cpu`, exact inner product on normalized vectors |
 | LLM | Groq SDK, `openai/gpt-oss-120b`, streaming |
 | Frontend | Plain HTML, CSS and JavaScript served by FastAPI |
+| PDF preview | [pdf.js](https://github.com/mozilla/pdf.js) 6.5.438 (legacy build, Apache-2.0), self-hosted in `app/static/vendor/pdfjs/`, loaded on first use |
 | Hosting | Render free web service (`render.yaml`) |
 | Tests | `pytest`, with a fake embedder and mocked Groq client |
 
@@ -93,6 +95,8 @@ flowchart LR
 - **Summary questions get a wider net.** "What is this document about?" is vague, so it matches the document weakly and would fail the normal relevance floor. [`app/intent.py`](app/intent.py) spots summary-style questions. A whole-document summary sends more excerpts (`SUMMARY_TOP_K`), always includes the start of each PDF, and puts them in reading order. A summary of a named subject ("Summarize the history of France") is checked against that subject alone, with its own floor (`SUMMARY_TOPIC_MIN_RELEVANCE`), so a summary-shaped question can't sneak an off-topic subject past the guard.
 - **Reasoning stays hidden.** gpt-oss models think before answering. The app sends `include_reasoning=false` so that text never reaches the user, and `reasoning_effort` (default `low`) is configurable.
 - **In-memory sessions.** No database, and nothing kept on disk. The trade-off is that the server must run with **one uvicorn worker** and data is lost on restart (see limitations).
+- **PDF previews never touch the server.** Keeping PDFs on the server for previews would not fit in 512 MB (5 files × 10 MB × up to 100 sessions). Instead the browser keeps its own copy of each uploaded file and pdf.js draws the page right there; the server only sends each citation's file name, page and chunk text. The chunk text is used to find and highlight the passage: pypdf (server) and pdf.js (browser) extract text a little differently, so both sides are reduced to lowercase letters and digits before matching ([`app/static/highlight.js`](app/static/highlight.js)), with a start-and-end fallback, and a "Couldn't mark the exact passage" note if neither works.
+- **pdf.js is self-hosted and lazy.** It's pinned and served from this app (no third-party CDN request, and the same `?v=` cache-busting as the other files). It loads only when a preview is first opened, so the first page load doesn't grow. The legacy build is used because the modern one relies on brand-new JavaScript features that older iOS Safari lacks. Static files are gzipped (pdf.js: about 550 KB over the wire); the answer stream is not, so it still arrives word by word.
 - **Honest UI.** The limits shown in the UI come from the server's real settings. Features that don't exist (like scanned-PDF OCR or chat history) aren't shown.
 
 ## Run it locally (Mac)
@@ -115,7 +119,7 @@ Open <http://localhost:8000>. Try it with [`eval/sample.pdf`](eval/sample.pdf), 
 ### Tests, eval and memory check
 
 ```bash
-pytest                          # 102 tests, Groq is mocked (no key needed); also runs the JS tests if Node is installed
+pytest                          # 110 tests, Groq is mocked (no key needed); also runs the JS tests if Node is installed
 python eval/run_eval.py         # retrieval accuracy + threshold sweep
 python scripts/memory_check.py  # peak RAM while indexing a 100-page PDF
 ```
@@ -186,6 +190,7 @@ All settings are environment variables. See [`.env.example`](.env.example).
 - **Slow on the free tier.** Render free instances sleep after inactivity (the first visit can take about a minute) and have little CPU, so indexing a large PDF can take a while.
 - **The rate limit is a courtesy guard.** It trusts the first `X-Forwarded-For` address, which a client can fake.
 - **English-first embeddings.** `bge-small-en-v1.5` is an English model; questions in other languages retrieve less reliably.
+- **Previews need the file in this tab.** The server never keeps your PDF, so after a page reload the preview asks you to choose the file again (it shows the cited text meanwhile). The sample PDF always works because it's bundled with the app.
 - **Text extraction quality** depends on the PDF. Complex layouts, tables and multi-column pages can come out jumbled.
 
 ## Roadmap
@@ -194,7 +199,6 @@ All settings are environment variables. See [`.env.example`](.env.example).
 - OCR for scanned PDFs (for example Tesseract, if memory allows)
 - A multilingual embedding model option
 - Remove a single document instead of clearing all
-- Highlight the cited passage in a PDF preview
 - A larger eval set, including LLM answer grading
 
 ## License

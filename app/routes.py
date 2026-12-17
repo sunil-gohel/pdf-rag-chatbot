@@ -6,10 +6,10 @@ import json
 import logging
 import math
 from collections.abc import Iterator
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from .config import ROOT_DIR, Settings
@@ -95,7 +95,9 @@ def _check_can_add(session: Session, settings: Settings, name: str) -> None:
         raise HTTPException(409, f"“{name}” is already added.")
 
 
-def _index_response(request: Request, session: Session, name: str, data: bytes) -> StreamingResponse:
+def _index_response(
+    request: Request, session: Session, name: str, data: bytes, *, is_sample: bool = False
+) -> StreamingResponse:
     """Read the PDF now (errors become a plain 4xx), then stream indexing progress.
 
     Stream events, one JSON object per line:
@@ -106,7 +108,7 @@ def _index_response(request: Request, session: Session, name: str, data: bytes) 
     """
     settings = _settings(request)
     try:
-        parsed = parse_pdf(settings, name, data)
+        parsed = replace(parse_pdf(settings, name, data), is_sample=is_sample)
     except PDFError as exc:
         raise HTTPException(422, str(exc)) from exc
     finally:
@@ -163,7 +165,19 @@ def add_sample_document(request: Request) -> StreamingResponse:
     """Index the bundled demo PDF, so visitors can try the app without a file."""
     session = request.app.state.sessions.get_or_create(_session_id(request))
     _check_can_add(session, _settings(request), SAMPLE_NAME)
-    return _index_response(request, session, SAMPLE_NAME, SAMPLE_PDF.read_bytes())
+    return _index_response(request, session, SAMPLE_NAME, SAMPLE_PDF.read_bytes(), is_sample=True)
+
+
+@router.get("/api/sample.pdf")
+def sample_pdf_file() -> FileResponse:
+    """The demo PDF itself, so the browser can preview it even after a reload."""
+    return FileResponse(
+        SAMPLE_PDF,
+        media_type="application/pdf",
+        filename=SAMPLE_NAME,
+        content_disposition_type="inline",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 @router.delete("/api/documents")

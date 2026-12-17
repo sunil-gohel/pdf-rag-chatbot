@@ -73,6 +73,7 @@ class ParsedPDF:
     name: str
     pages: int
     chunks: list[Chunk]
+    is_sample: bool = False
 
 
 def parse_pdf(settings: Settings, filename: str, data: bytes) -> ParsedPDF:
@@ -99,7 +100,9 @@ def add_document_steps(
         parts.append(embedder.embed_passages(texts[start : start + EMBED_BATCH]))
         yield {"type": "progress", "done": min(start + EMBED_BATCH, total), "total": total}
     vectors = np.vstack(parts) if parts else np.zeros((0, embedder.dim), dtype=np.float32)
-    info = DocumentInfo(id=parsed.doc_id, name=parsed.name, pages=parsed.pages, chunks=total)
+    info = DocumentInfo(
+        id=parsed.doc_id, name=parsed.name, pages=parsed.pages, chunks=total, is_sample=parsed.is_sample
+    )
 
     with session.lock:
         # Checked again here in case two uploads raced each other.
@@ -180,9 +183,10 @@ def answer_events(
 ) -> Iterator[dict[str, Any]]:
     """Yield the events the browser renders: sources, then tokens, then done.
 
-    "sources" maps each excerpt number [n] to its file and page. It comes before
-    the first token, so citation chips can show "p.4" while the answer streams.
-    It is only sent once we know the model is answering (not NOT_FOUND).
+    "sources" maps each excerpt number [n] to its file, page and chunk text. It
+    comes before the first token, so citation chips can show "p.4" while the
+    answer streams. The text is only used to highlight the passage in the PDF
+    preview. It is only sent once we know the model is answering (not NOT_FOUND).
 
     Other possible events: no_answer (nothing relevant / model said so) and
     error (with a message that is safe to show).
@@ -202,7 +206,13 @@ def answer_events(
     sources = {
         "type": "sources",
         "sources": [
-            {"n": n, "doc": hit.chunk.doc_name, "page": hit.chunk.page, "score": round(hit.score, 3)}
+            {
+                "n": n,
+                "doc": hit.chunk.doc_name,
+                "page": hit.chunk.page,
+                "score": round(hit.score, 3),
+                "text": hit.chunk.text,
+            }
             for n, hit in enumerate(hits, start=1)
         ],
     }

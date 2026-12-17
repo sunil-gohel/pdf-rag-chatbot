@@ -11,7 +11,17 @@ from app.main import STATIC_DIR, create_app
 
 from .conftest import FakeEmbedder, make_settings
 
-ASSETS = ["styles.css", "app.js", "favicon.svg"]
+ASSETS = [
+    "styles.css",
+    "app.js",
+    "citations.js",
+    "highlight.js",
+    "preview.js",
+    "favicon.svg",
+    # Loaded later from JavaScript, via <meta data-src="…">.
+    "vendor/pdfjs/pdf.min.mjs",
+    "vendor/pdfjs/pdf.worker.min.mjs",
+]
 
 
 def content_hash(name: str) -> str:
@@ -35,7 +45,7 @@ def test_every_asset_url_in_index_has_its_content_version():
     for name in ASSETS:
         assert f'/static/{name}?v={content_hash(name)}"' in html
     # No /static/ URL is left without a version.
-    assert re.findall(r'(?:href|src)="/static/[^"?]+"', html) == []
+    assert re.findall(r'(?:href|src|data-src)="/static/[^"?]+"', html) == []
 
 
 def test_versioned_asset_is_cached_for_a_year():

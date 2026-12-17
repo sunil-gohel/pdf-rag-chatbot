@@ -159,7 +159,7 @@ function renderLimits() {
   els.limits.textContent =
     `PDF with selectable text · up to ${limits.max_upload_mb} MB · ${limits.max_pages} pages · ${limits.max_documents} files`;
   els.privacy.textContent =
-    `Files are only used in this browser session. Each file is deleted right after indexing, and your session is cleared after ${limits.session_ttl_minutes} minutes of inactivity.`;
+    `Files are only used in this browser session. Each file is deleted from the server right after indexing. Page previews are drawn in your browser from your own copy, and your session is cleared after ${limits.session_ttl_minutes} minutes of inactivity.`;
 }
 
 // ---------- Upload progress ----------
@@ -341,7 +341,10 @@ async function uploadFiles(fileList) {
     setStep(row, "upload", "0%");
     const body = new FormData();
     body.append("file", file);
-    allOk = (await indexOne(row, "/api/documents", body)) && allOk;
+    const ok = await indexOne(row, "/api/documents", body);
+    // Keep the browser's own copy for page previews; the server deletes its copy.
+    if (ok) localFiles.set(file.name, file);
+    allOk = ok && allOk;
   }
   foldPanelAfterUpload(allOk);
 }
@@ -370,6 +373,8 @@ async function onClearClick() {
   if (res.ok) {
     state.documents = [];
     state.askedOnce = false;
+    localFiles.clear();
+    Preview.reset();
     setPanelOpen(true);
     renderDocuments();
     els.messages.querySelectorAll(".msg").forEach((m) => m.remove());
@@ -417,7 +422,7 @@ function inline(text, cites) {
     .replace(/`([^`]+)`/g, "<code>$1</code>")
     .replace(CITE_WITH_PUNCT, (_, group, punct) => {
       const chips = Citations.chipsHtml(group, cites.sourcesByN, cites.multiDoc, escapeHtml);
-      const last = chips.lastIndexOf('<span class="cite">');
+      const last = chips.lastIndexOf('<button type="button" class="cite"');
       if (last < 0) return chips + punct;
       return `${chips.slice(0, last)}<span class="cite-wrap">${chips.slice(last)}${punct}</span>`;
     });
@@ -564,6 +569,7 @@ async function ask(question) {
   let frame = 0;
   // File names show in chips only when the session has more than one PDF.
   const cites = { sourcesByN: new Map(), multiDoc: state.documents.length > 1 };
+  botMsg.citeSources = cites.sourcesByN; // read by the chip click handler
   const paint = () => { frame = 0; answerEl.innerHTML = renderMarkdown(text, cites); scrollToBottom(); };
 
   const handle = (event) => {
@@ -633,6 +639,51 @@ async function ask(question) {
   }
 }
 
+// ---------- PDF preview ----------
+
+// The user's own copies of their PDFs, by file name, kept in this tab for previews.
+// The server never keeps them, so after a reload the preview asks for the file again.
+const localFiles = new Map();
+
+async function previewFile(name) {
+  if (localFiles.has(name)) return localFiles.get(name);
+  const doc = state.documents.find((d) => d.name === name);
+  if (doc?.is_sample) {
+    // The demo PDF is public, so it can always be fetched again.
+    const res = await fetch("/api/sample.pdf");
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    localFiles.set(name, blob);
+    return blob;
+  }
+  return null;
+}
+
+function openPreviewFromChip(chip) {
+  const msg = chip.closest(".msg");
+  const sources = msg?.citeSources;
+  if (!sources) return;
+  const passages = chip.dataset.ns
+    .split(",")
+    .map((n) => sources.get(Number(n)))
+    .filter(Boolean)
+    .map((s) => ({ page: s.page, text: s.text || "" }));
+  // A streaming answer re-renders its chips; remember which one this was to return focus.
+  const index = Array.from(msg.querySelectorAll("button.cite")).indexOf(chip);
+  Preview.open({ doc: chip.dataset.doc, page: Number(chip.dataset.page), passages, opener: { chip, msg, index } });
+}
+
+Preview.init({
+  getFile: previewFile,
+  rememberFile: (name, file) => localFiles.set(name, file),
+  onClose: (request) => {
+    const opener = request?.opener;
+    if (!opener) return;
+    const target = opener.chip.isConnected ? opener.chip : opener.msg.querySelectorAll("button.cite")[opener.index];
+    (target || els.question).focus();
+  },
+});
+
 // ---------- Events ----------
 
 els.fileInput.addEventListener("change", () => {
@@ -655,6 +706,11 @@ window.addEventListener("dragover", (e) => e.preventDefault());
 window.addEventListener("drop", (e) => e.preventDefault());
 
 els.clearBtn.addEventListener("click", onClearClick);
+
+els.messages.addEventListener("click", (e) => {
+  const chip = e.target.closest("button.cite");
+  if (chip) openPreviewFromChip(chip);
+});
 els.sampleBtn.addEventListener("click", addSamplePdf);
 
 els.suggestions.addEventListener("click", (e) => {

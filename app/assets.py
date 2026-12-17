@@ -15,7 +15,8 @@ from pathlib import Path
 LONG_CACHE = "public, max-age=31536000, immutable"
 NO_CACHE = "no-cache"
 
-_STATIC_URL = re.compile(r'((?:href|src)=")/static/([^"?#]+)(")')
+# data-src covers files the page loads later from JavaScript (the PDF viewer).
+_STATIC_URL = re.compile(r'((?:href|src|data-src)=")/static/([^"?#]+)(")')
 
 
 def file_versions(static_dir: Path) -> dict[str, str]:
@@ -28,7 +29,7 @@ def file_versions(static_dir: Path) -> dict[str, str]:
 
 
 def render_index(html: str, versions: dict[str, str]) -> str:
-    """Add ?v=<hash> to every /static/... href or src in the page."""
+    """Add ?v=<hash> to every /static/... href, src or data-src in the page."""
 
     def add_version(match: re.Match[str]) -> str:
         name = match.group(2)

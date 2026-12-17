@@ -77,8 +77,9 @@ def test_upload_then_ask_streams_answer_with_citation():
     assert [s["n"] for s in sources] == list(range(1, len(sources) + 1))  # every excerpt the model saw
     assert sources[0]["doc"] == "handbook.pdf"
     assert sources[0]["page"] == 2
-    # Only what the citation labels need: no excerpt text goes back to the browser.
-    assert all(set(s) == {"n", "doc", "page", "score"} for s in sources)
+    # File, page and the chunk text (only used to highlight the passage in the PDF preview).
+    assert all(set(s) == {"n", "doc", "page", "score", "text"} for s in sources)
+    assert "Dinner is served at 7 pm" in sources[0]["text"]
 
     # The model only ever sees retrieved excerpts, labelled with file and page.
     system, user = chat.calls[0]
